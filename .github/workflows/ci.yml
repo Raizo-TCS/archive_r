@@ -247,7 +247,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      # Homebrew no longer provides Intel bottles. Use the same dependencies as the Intel wheels.
+      - name: Set up Python 3.11 (Intel macOS)
+        if: matrix.arch == 'x86_64'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Build dependencies (Intel macOS)
+        if: matrix.arch == 'x86_64'
+        run: bash bindings/python/tools/build-deps-macos.sh --prefix "$RUNNER_TEMP/archive-r-deps"
+
       - name: Install dependencies (macOS)
+        if: matrix.arch == 'arm64'
         run: ./install-deps-macos.sh
 
       - name: Build (macOS ${{ matrix.arch }})
