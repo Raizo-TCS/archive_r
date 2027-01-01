@@ -357,8 +357,9 @@ class TestTraverser(unittest.TestCase):
                     if entry.name == "after":
                         self.assertEqual(entry.read(), b"tail")
                 self.assertEqual(seen, ["child.tar", "after"])
-                self.assertTrue(any("nested_read_limit" in f["message"] and
-                                    f["hierarchy"][-1] == "child.tar" for f in faults), faults)
+                self.assertEqual([f["hierarchy"] for f in faults], [[str(path), "child.tar"]])
+                self.assertIn("nested_read_limit exceeded", faults[0]["message"])
+                self.assertIn("source_offset=32", faults[0]["message"])
 
             faults.clear()
             saved = []
@@ -372,7 +373,62 @@ class TestTraverser(unittest.TestCase):
             self.assertEqual(len(saved), 1)
             with self.assertRaises(ValueError):
                 saved[0].read()
-            self.assertTrue(any("nested_read_limit" in f["message"] for f in faults))
+            self.assertEqual([f["hierarchy"] for f in faults], [[str(path), "child.tar"]])
+            self.assertIn("nested_read_limit exceeded", faults[0]["message"])
+            self.assertIn("source_offset=0", faults[0]["message"])
+
+    def test_budget_is_shared_by_roots_and_reset_per_iteration(self):
+        child = self.make_tar([("body", b"ok")])
+        with tempfile.TemporaryDirectory() as directory:
+            roots = [Path(directory) / name for name in ("first.tar", "second.tar")]
+            for path in roots:
+                path.write_bytes(self.make_tar([("child.tar", child)]))
+            traverser = archive_r.Traverser([str(path) for path in roots], formats=["tar"],
+                                            nested_read="spool", nested_read_limit=len(child))
+            faults = []
+            archive_r.on_fault(faults.append)
+            for _ in range(2):
+                faults.clear()
+                seen = [(entry.path_hierarchy[0], entry.read()) for entry in traverser if entry.name == "body"]
+                self.assertEqual(seen, [(str(roots[0]), b"ok")])
+                self.assertEqual([f["hierarchy"] for f in faults], [[str(roots[1]), "child.tar"]])
+                self.assertIn("nested_read_limit exceeded", faults[0]["message"])
+
+    def test_saved_read_reports_one_fault_per_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "outer.tar"
+            child = self.make_tar([("body", b"data")])
+            path.write_bytes(self.make_tar([("a.001", child[:514]), ("a.002", child[514:])]))
+            saved = []
+            for entry in archive_r.Traverser(str(path), formats=["tar"]):
+                if entry.name.startswith("a."):
+                    entry.set_multi_volume_group("a")
+                elif entry.name == "body":
+                    entry.set_descent(False)
+                    saved.append(entry)
+            self.assertEqual(len(saved), 1)
+            path.write_bytes(self.make_tar([("a.001", child[:514])]))
+            faults = []
+            archive_r.on_fault(faults.append)
+            with self.assertRaises(ValueError):
+                saved[0].read()
+            self.assertEqual([f["hierarchy"] for f in faults], [[str(path), "a.002"]])
+            self.assertIn("requested stream part", faults[0]["message"])
+
+            path.write_bytes(self.make_tar([("body", b"x" * 150000)]))
+            saved = []
+            for entry in archive_r.Traverser(str(path), formats=["tar"]):
+                if entry.name == "body":
+                    entry.set_descent(False)
+                    saved.append(entry)
+            self.assertEqual(len(saved), 1)
+            with path.open("r+b") as stream:
+                stream.truncate(100000)
+            faults.clear()
+            with self.assertRaises(ValueError):
+                saved[0].read()
+            self.assertEqual([f["hierarchy"] for f in faults], [[str(path), "body"]])
+            self.assertIn("Failed to read data", faults[0]["message"])
 
     def test_entry_read_full_payload(self):
         """Entry.read() without size should return the entire file payload"""

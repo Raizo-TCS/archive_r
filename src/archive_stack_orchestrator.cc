@@ -121,11 +121,17 @@ bool ArchiveStackOrchestrator::synchronize_to_hierarchy(const PathHierarchy &pat
 
 ssize_t ArchiveStackOrchestrator::read_head(void *buff, size_t len) {
   try {
-    return _head.read(buff, len);
+    const auto count = _head.read(buff, len);
+    if (count >= 0) {
+      return count;
+    }
   } catch (const EntryFaultError &error) {
     dispatch_fault(error.fault());
+    return -1;
   }
 
+  // A custom stream can signal failure without throwing an EntryFaultError.
+  dispatch_fault(EntryFault{ {}, "Failed to read entry content", 0 });
   return -1;
 }
 

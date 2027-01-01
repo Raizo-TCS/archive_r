@@ -70,7 +70,7 @@ int main() {
       if (!expect(r == -1, "read should fail for nonexistent path")) {
         return 1;
       }
-      if (!expect(faults.count >= 1, "expected at least one fault on read failure")) {
+      if (!expect(faults.count == 1, "expected one fault on read failure")) {
         return 1;
       }
     }
@@ -147,7 +147,7 @@ int main() {
     }
 
     // 5b) Read error path: empty hierarchy should fail synchronize_to_hierarchy,
-    //     making ensure_orchestrator() return nullptr and read() emit a fault.
+    //     preserving the synchronization error as the only notification.
     faults.reset();
     {
       auto e = Entry::create(PathHierarchy{}, nullptr, true);
@@ -156,10 +156,10 @@ int main() {
       if (!expect(r == -1, "read should fail for empty hierarchy")) {
         return 1;
       }
-      if (!expect(faults.count >= 1, "expected at least one fault on empty-hierarchy read")) {
+      if (!expect(faults.count == 1, "expected one fault on empty-hierarchy read")) {
         return 1;
       }
-      if (!expect(faults.last_message.find("Failed to initialize ArchiveStackOrchestrator") != std::string::npos, "expected read() to emit initialization fault")) {
+      if (!expect(faults.last_message.find("target hierarchy cannot be empty") != std::string::npos, "expected the original synchronization failure")) {
         return 1;
       }
     }

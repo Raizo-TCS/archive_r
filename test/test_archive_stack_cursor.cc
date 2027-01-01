@@ -445,6 +445,89 @@ void test_saved_entry_positions() {
   require_test(missing.read(data, 4) == -1, "missing header silently replaced by an earlier duplicate");
 }
 
+class FailingInput : public MeasuredStream {
+public:
+  using MeasuredStream::MeasuredStream;
+  ssize_t read(void *, size_t) override { return -1; }
+};
+
+void test_read_failure_notification() {
+  RootStreamFactoryGuard guard;
+  set_root_stream_factory([](const PathHierarchy &path) { return std::make_shared<FailingInput>(path, std::vector<uint8_t>{}); });
+  const auto path = make_single_path("negative-read");
+  auto entry = Entry::create(path, nullptr, false);
+  std::vector<EntryFault> faults;
+  register_fault_callback([&](const EntryFault &fault) { faults.push_back(fault); });
+  char byte;
+  const auto result = entry->read(&byte, 1);
+  register_fault_callback({});
+  require_test(result == -1 && faults.size() == 1, "negative stream result must report one fault");
+  require_test(hierarchies_equal(faults.front().hierarchy, path) && faults.front().message == "Failed to read entry content", "lost stream failure context");
+}
+
+void test_nested_input_fault() {
+  class BrokenPart : public MeasuredStream {
+  public:
+    using MeasuredStream::MeasuredStream;
+    ssize_t read(void *, size_t) override { throw make_entry_fault_error("broken part", make_single_path("part.002"), 17); }
+  };
+
+  auto source = std::make_shared<BrokenPart>(make_single_path("group"), std::vector<uint8_t>{});
+  auto input = make_nested_stream(source, std::make_shared<NestedReadBudget>("replay", 10, 0));
+  char byte;
+  try {
+    input->read(&byte, 1);
+    throw std::runtime_error("broken part appeared to be readable");
+  } catch (const EntryFaultError &error) {
+    const auto &fault = error.fault();
+    require_test(fault.errno_value == 17 && hierarchies_equal(fault.hierarchy, make_single_path("part.002")), "lost failing part or errno");
+    require_test(fault.message.find("broken part") != std::string::npos && fault.message.find("operation=read, position=0, source_offset=0") != std::string::npos, "lost input failure context");
+  }
+}
+
+void test_shared_nested_budget() {
+  const std::vector<uint8_t> data{ 0, 1, 2, 3, 4, 5, 6, 7 };
+  auto budget = std::make_shared<NestedReadBudget>("replay", 10, 0);
+  auto source = std::make_shared<MeasuredStream>(make_single_path("parent"), data);
+  auto parent = make_nested_stream(source, budget);
+  auto child = make_nested_stream(parent, budget);
+  char bytes[8];
+  bool exceeded = false;
+  try {
+    child->read(bytes, sizeof(bytes));
+  } catch (const EntryFaultError &error) {
+    exceeded = error.fault().message.find("nested_read_limit exceeded") != std::string::npos;
+  }
+  require_test(exceeded && child->tell() == 0 && parent->tell() == 8, "child must reject data charged by the parent");
+  require_test(budget->remaining.load() == 2, "parent consumption was lost or charged twice");
+}
+
+void test_nested_seek_boundaries(const std::string &mode) {
+  const std::vector<uint8_t> data{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+  const int64_t cache = mode == "cache" ? 8 : 0;
+  auto source = std::make_shared<MeasuredStream>(make_single_path("memory"), data);
+  auto input = make_nested_stream(source, std::make_shared<NestedReadBudget>(mode, 24, cache));
+  require_test(input->seek(3, SEEK_SET) == 3, "seek to byte 3 failed");
+  require_test(input->seek(11, SEEK_SET) == -1 && input->tell() == 3, "out-of-range seek moved logical position");
+  uint8_t byte;
+  require_test(input->read(&byte, 1) == 1 && byte == 3, "wrong byte after out-of-range seek");
+
+  if (mode == "spool") {
+    return;
+  }
+  source = std::make_shared<MeasuredStream>(make_single_path("memory"), data);
+  input = make_nested_stream(source, std::make_shared<NestedReadBudget>(mode, 5, cache));
+  require_test(input->seek(3, SEEK_SET) == 3, "initial seek failed");
+  try {
+    input->seek(8, SEEK_SET);
+    throw std::runtime_error("seek exceeded the remaining budget without a fault");
+  } catch (const EntryFaultError &error) {
+    const auto &message = error.fault().message;
+    require_test(message.find("nested_read_limit exceeded") != std::string::npos && message.find("operation=seek") != std::string::npos, "missing seek failure cause");
+    require_test(input->tell() == 3 && message.find("position=3") != std::string::npos && message.find("source_offset=5") != std::string::npos, "seek failure lost logical or source position");
+  }
+}
+
 void test_nested_seek(const std::string &mode) {
   constexpr int64_t limit = 2000000;
   const int64_t cache = mode == "cache" ? 65536 : 0;
@@ -524,10 +607,15 @@ void test_nested_traversal(const std::string &mode) {
 int main() {
   try {
     test_saved_entry_positions();
+    test_read_failure_notification();
+    test_nested_input_fault();
+    test_shared_nested_budget();
     for (const std::string mode : { "stream", "spool", "replay", "cache" }) {
       test_nested_traversal(mode);
-      if (mode != "stream")
+      if (mode != "stream") {
         test_nested_seek(mode);
+        test_nested_seek_boundaries(mode);
+      }
     }
 
     // Test 1: StreamArchive with null stream throws

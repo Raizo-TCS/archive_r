@@ -52,7 +52,7 @@ public:
       if (offset > 0)
         return -1;
       if (length_ < 0)
-        scan_to(std::numeric_limits<int64_t>::max());
+        scan_to(std::numeric_limits<int64_t>::max(), "seek");
       base = length_;
       break;
     default:
@@ -62,7 +62,7 @@ public:
       return -1;
     const int64_t target = base + offset;
     if (length_ < 0)
-      scan_to(target);
+      scan_to(target, "seek");
     if (length_ >= 0 && target > length_)
       return -1;
     reposition(target);
@@ -76,24 +76,39 @@ protected:
   int64_t position_ = 0;
   int64_t length_ = -1;
 
-  size_t consume(void *buffer, size_t size) {
+  std::string fault_context(const char *operation, int64_t source_offset) const {
+    return std::string(" [operation=") + operation + ", position=" + std::to_string(position_) + ", source_offset=" + std::to_string(source_offset) + "]";
+  }
+
+  [[noreturn]] void rethrow_with_context(const EntryFaultError &error, const char *operation, int64_t source_offset) const {
+    auto fault = error.fault();
+    fault.message += fault_context(operation, source_offset);
+    throw EntryFaultError(std::move(fault));
+  }
+
+  size_t consume(void *buffer, size_t size, const char *operation, int64_t source_offset) {
     const int64_t available = budget_->remaining.load();
     const size_t request = available == 0 ? 1 : std::min<uint64_t>(size, available);
-    const auto count = source_->read(buffer, request);
+    ssize_t count;
+    try {
+      count = source_->read(buffer, request);
+    } catch (const EntryFaultError &error) {
+      rethrow_with_context(error, operation, source_offset);
+    }
     if (count < 0)
-      throw make_entry_fault_error("Nested input read failed", source_hierarchy());
+      throw make_entry_fault_error("Nested input read failed" + fault_context(operation, source_offset), source_hierarchy());
     // Reading a parent may itself consume part of this budget.
     int64_t left = budget_->remaining.load();
     while (true) {
       if (count > left)
-        throw make_entry_fault_error("nested_read_limit exceeded", source_hierarchy());
+        throw make_entry_fault_error("nested_read_limit exceeded" + fault_context(operation, source_offset), source_hierarchy());
       if (budget_->remaining.compare_exchange_weak(left, left - count))
         return static_cast<size_t>(count);
     }
   }
 
 private:
-  virtual void scan_to(int64_t) {}
+  virtual void scan_to(int64_t, const char *) {}
   virtual void reposition(int64_t) {}
 };
 
@@ -102,11 +117,11 @@ public:
   SpoolStream(std::shared_ptr<IDataStream> source, std::shared_ptr<NestedReadBudget> budget)
       : NestedStream(std::move(source), std::move(budget))
       , file_(std::tmpfile()) {
+    length_ = 0;
     if (!file_)
       fail("create");
     std::array<unsigned char, 32768> buffer;
-    length_ = 0;
-    while (size_t n = consume(buffer.data(), buffer.size())) {
+    while (size_t n = consume(buffer.data(), buffer.size(), "spool", length_)) {
       if (std::fwrite(buffer.data(), 1, n, file_.get()) != n)
         fail("write");
       length_ += n;
@@ -132,7 +147,7 @@ private:
 
   [[noreturn]] void fail(const char *operation) const {
     const int code = errno;
-    throw make_entry_fault_error(format_errno_error(std::string("Temporary file ") + operation, code), source_hierarchy(), code);
+    throw make_entry_fault_error(format_errno_error(std::string("Temporary file ") + operation, code) + fault_context(operation, length_), source_hierarchy(), code);
   }
 
   void reposition(int64_t target) override {
@@ -154,14 +169,18 @@ public:
     if (size == 0 || at_end())
       return 0;
     if (position_ < frontier_ - static_cast<int64_t>(history_.size())) {
-      source_->rewind();
+      try {
+        source_->rewind();
+      } catch (const EntryFaultError &error) {
+        rethrow_with_context(error, "rewind", frontier_);
+      }
       frontier_ = 0;
       history_.clear();
     }
-    scan_to(position_);
+    scan_to(position_, "read");
     if (position_ > frontier_)
-      throw make_entry_fault_error("Nested input shortened during replay", source_hierarchy());
-    const size_t n = position_ < frontier_ ? read_history(buffer, size) : read_source(buffer, size);
+      throw make_entry_fault_error("Nested input shortened during replay" + fault_context("read", frontier_), source_hierarchy());
+    const size_t n = position_ < frontier_ ? read_history(buffer, size) : read_source(buffer, size, "read");
     position_ += n;
     return static_cast<ssize_t>(n);
   }
@@ -171,11 +190,11 @@ private:
   int64_t frontier_ = 0;
   std::vector<unsigned char> history_;
 
-  size_t read_source(void *buffer, size_t size) {
-    const size_t n = consume(buffer, size);
+  size_t read_source(void *buffer, size_t size, const char *operation) {
+    const size_t n = consume(buffer, size, operation, frontier_);
     if (n == 0) {
       if (length_ >= 0 && frontier_ != length_)
-        throw make_entry_fault_error("Nested input shortened during replay", source_hierarchy());
+        throw make_entry_fault_error("Nested input shortened during replay" + fault_context(operation, frontier_), source_hierarchy());
       length_ = frontier_;
       return 0;
     }
@@ -185,11 +204,11 @@ private:
     return n;
   }
 
-  void scan_to(int64_t target) override {
+  void scan_to(int64_t target, const char *operation) override {
     std::array<unsigned char, 32768> scratch;
     while (frontier_ < target) {
       const auto n = std::min<int64_t>(target - frontier_, scratch.size());
-      if (read_source(scratch.data(), static_cast<size_t>(n)) == 0)
+      if (read_source(scratch.data(), static_cast<size_t>(n), operation) == 0)
         break;
     }
   }

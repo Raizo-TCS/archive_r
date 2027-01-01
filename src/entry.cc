@@ -163,12 +163,10 @@ std::shared_ptr<ArchiveStackOrchestrator> Entry::Impl::ensure_orchestrator() {
 
 ssize_t Entry::Impl::read(void *buffer, size_t length) {
   if (!ensure_orchestrator()) {
-    emit_fault("Failed to initialize ArchiveStackOrchestrator");
     return -1;
   }
   const ssize_t bytes_read = _orchestrator->read_head(buffer, length);
   if (bytes_read < 0) {
-    emit_fault("Failed to read entry content");
     return -1;
   }
 
