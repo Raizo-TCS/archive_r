@@ -10,6 +10,7 @@
 #include "archive_stack_orchestrator.h"
 #include "entry_fault_error.h"
 #include "system_file_stream.h"
+#include "test_report.h"
 
 #include <algorithm>
 #include <atomic>
@@ -225,27 +226,27 @@ bool test_nested_fault_callback_propagation() {
 int main() {
   bool all_passed = true;
 
-  const bool broken_nested = test_broken_nested_archive();
+  const bool broken_nested = test_report::record("broken_nested_archive", test_broken_nested_archive());
   report_result("broken_nested_archive", broken_nested);
   all_passed = all_passed && broken_nested;
 
-  const bool missing_multi = test_missing_multi_volume_part();
+  const bool missing_multi = test_report::record("missing_multi_volume_part", test_missing_multi_volume_part());
   report_result("missing_multi_volume_part", missing_multi);
   all_passed = all_passed && missing_multi;
 
-  const bool injected_fault = test_injected_stream_error();
+  const bool injected_fault = test_report::record("injected_stream_error", test_injected_stream_error());
   report_result("injected_stream_error", injected_fault);
   all_passed = all_passed && injected_fault;
 
-  const bool stream_open_failure = test_stream_archive_open_failure_releases_stream();
+  const bool stream_open_failure = test_report::record("stream_archive_open_failure_releases_stream", test_stream_archive_open_failure_releases_stream());
   report_result("stream_archive_open_failure", stream_open_failure);
   all_passed = all_passed && stream_open_failure;
 
-  const bool archive_entry_part_switch = test_archive_entry_stream_missing_part_fault();
+  const bool archive_entry_part_switch = test_report::record("archive_entry_stream_missing_part_fault", test_archive_entry_stream_missing_part_fault());
   report_result("archive_entry_stream_missing_part", archive_entry_part_switch);
   all_passed = all_passed && archive_entry_part_switch;
 
-  const bool nested_fault_callback = test_nested_fault_callback_propagation();
+  const bool nested_fault_callback = test_report::record("nested_fault_callback_propagation", test_nested_fault_callback_propagation());
   report_result("nested_fault_callback", nested_fault_callback);
   all_passed = all_passed && nested_fault_callback;
 

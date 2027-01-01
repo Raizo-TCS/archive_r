@@ -2,6 +2,7 @@
 // Copyright (c) 2025 archive_r Team
 
 #include "archive_r/traverser.h"
+#include "test_report.h"
 #include <algorithm>
 #include <cstring>
 #include <iostream>
@@ -25,6 +26,8 @@ int main() {
   const std::string test_archive = "test_data/stress_test_ultimate.tar.gz";
   std::cout << "Using deeply nested archive: " << test_archive << "\n" << std::endl;
 
+  test_report::Cases cases;
+  cases.start("descent");
   // Phase 0: Verify read() toggles descent state to false
   {
     std::cout << "Phase 0: Verifying Entry::read() disables descent...\n" << std::endl;
@@ -65,6 +68,7 @@ int main() {
   const std::string target_file1 = "deep_content_1.txt"; // 8000 bytes
   const std::string target_file2 = "deep_content_2.txt"; // 12000 bytes
 
+  cases.start("locate_deep");
   // Phase 1: Locate deeply nested test entries
   std::cout << "Phase 1: Locating deeply nested test entries...\n" << std::endl;
 
@@ -94,6 +98,7 @@ int main() {
     }
   }
 
+  cases.start("current");
   // Phase 2: Read current entry during traverse (deeply nested)
   std::cout << "Phase 2: Reading CURRENT deeply nested entry during traverse...\n" << std::endl;
 
@@ -132,6 +137,7 @@ int main() {
     }
   }
 
+  cases.start("different");
   // Phase 3: Read DIFFERENT entry during traverse (both deeply nested)
   std::cout << "\nPhase 3: Reading DIFFERENT deeply nested entry during traverse...\n" << std::endl;
 
@@ -189,6 +195,7 @@ int main() {
     }
   }
 
+  cases.start("after_traversal");
   // Phase 4: Read entry AFTER traverse completion (deeply nested)
   std::cout << "\nPhase 4: Reading deeply nested entry AFTER traverse completion...\n" << std::endl;
 
@@ -234,6 +241,7 @@ int main() {
   std::cout << "✓ Reading different deeply nested entry during traverse (non-interfering)" << std::endl;
   std::cout << "✓ Reading deeply nested entry after traverse completion" << std::endl;
 
+  cases.start("filesystem");
   std::cout << "\nPhase 5: Reading filesystem file outside of archives...\n" << std::endl;
 
   {
@@ -282,5 +290,6 @@ int main() {
     }
   }
 
+  cases.finish();
   return 0;
 }

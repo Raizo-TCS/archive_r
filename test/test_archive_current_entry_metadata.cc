@@ -2,6 +2,7 @@
 // Copyright (c) 2025 archive_r Team
 
 #include "archive_type.h"
+#include "test_report.h"
 
 #include <archive_entry.h>
 
@@ -396,6 +397,8 @@ int main() {
     DummyArchive a;
     const auto keys = all_metadata_keys();
 
+    test_report::Cases cases;
+    cases.start("empty_allowed");
     // 0) Ensure empty allowed_keys yields empty metadata.
     {
       EntryHolder h(archive_entry_new());
@@ -407,6 +410,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("utf8");
     // 1) UTF-8 setters populated: exercises the *_utf8 branches.
     {
       EntryHolder h(archive_entry_new());
@@ -434,6 +438,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("plain");
     // 2) Plain setters only: exercises the non-utf8 fallback branches.
     {
       EntryHolder h(archive_entry_new());
@@ -461,6 +466,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("no_identity");
     // 3) UID/GID should be omitted when no name and id==0.
     {
       EntryHolder h(archive_entry_new());
@@ -481,6 +487,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("subset");
     // 4) Subset allow-list: exercises the wants("...") == false branches.
     {
       const std::unordered_set<std::string> subset_keys = {
@@ -515,6 +522,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("excluded_collections");
     // 4c) xattr/sparse/mac metadata present but excluded from allow-list: exercises the
     //     (count>0 && wants==false) paths.
     {
@@ -549,6 +557,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("absent_optional");
     // 4b) Optional metadata not set: exercises wants(key)==true but missing/unknown values.
     {
       const std::unordered_set<std::string> optional_keys = {
@@ -619,6 +628,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("flags");
     // 4d) fflags set-only / clear-only: exercises (fflags_set != 0 || fflags_clear != 0) sub-branches.
     {
       const std::unordered_set<std::string> fflags_only = {
@@ -657,6 +667,7 @@ int main() {
       }
     }
 
+    cases.start("perm_only");
     // 5) "Deny" most keys while values exist: exercises compound conditions where wants("...") is false.
     {
       const std::unordered_set<std::string> perm_only = {
@@ -695,6 +706,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("pathname_only");
     // 6) "pathname only": exercises wants("perm") == false and other numeric-key false branches.
     {
       const std::unordered_set<std::string> pathname_only = {
@@ -724,6 +736,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("empty_utf8");
     // 7) pathname_utf8 empty string: exercises the pathname utf8->fallback path.
     {
       const std::unordered_set<std::string> pathname_only = {
@@ -754,6 +767,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("prefer_utf8");
     // 7c) pathname_utf8 preferred when present: exercises the (pathname_utf8 && *pathname_utf8 && wants("pathname")) true path.
     {
       const std::unordered_set<std::string> pathname_only = { "pathname" };
@@ -794,6 +808,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("fallback_path");
     // 7b) pathname_utf8 is null but pathname exists: exercises the fallback assignment branch.
     {
       const std::unordered_set<std::string> pathname_only = { "pathname" };
@@ -835,6 +850,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("no_entry");
     // Test case: current_entry is null (should return empty metadata regardless of allowed_keys).
     {
       DummyArchive a;
@@ -844,6 +860,7 @@ int main() {
       }
     }
 
+    cases.start("empty_keys");
     // Test case: allowed_keys is empty (should return empty metadata regardless of current_entry).
     {
       EntryHolder eh(archive_entry_new());
@@ -860,6 +877,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("null_path");
     // Test case: pathname is null (should not include pathname in metadata).
     {
       const std::unordered_set<std::string> pathname_only = { "pathname" };
@@ -880,6 +898,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("zero_ids");
     // Test case: uid/gid conditions (has_uid/gid false paths).
     {
       const std::unordered_set<std::string> uid_gid_only = { "uid", "gid" };
@@ -906,6 +925,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("hardlink");
     // Test case: hardlink present.
     {
       const std::unordered_set<std::string> hardlink_only = { "hardlink" };
@@ -926,6 +946,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("hardlink_fallback");
     // Test case: hardlink fallback branch (hardlink_utf8 is null but hardlink exists).
     {
       const std::unordered_set<std::string> hardlink_only = { "hardlink" };
@@ -972,6 +993,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("owner_names");
     // Test case: uname/gname branches.
     // Some libarchive builds may return non-empty *_utf8 even for invalid bytes;
     // the implementation prefers *_utf8 when available and otherwise falls back to non-utf8.
@@ -1033,6 +1055,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("symlink");
     // Test case: symlink present.
     {
       const std::unordered_set<std::string> symlink_only = { "symlink" };
@@ -1059,6 +1082,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("xattr");
     // Test case: xattr present (xattr_count > 0).
     {
       const std::unordered_set<std::string> xattr_only = { "xattr" };
@@ -1078,6 +1102,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("digest");
     // Test case: digests present.
     {
       const std::unordered_set<std::string> digests_only = { "digests" };
@@ -1097,6 +1122,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("null_current");
     // Test case: null current_entry.
     {
       const std::unordered_set<std::string> some_keys = { "pathname" };
@@ -1109,6 +1135,7 @@ int main() {
       }
     }
 
+    cases.start("specific_keys");
     // Test case: specific keys requested.
     {
       const std::unordered_set<std::string> specific_keys = { "pathname", "size", "mode" };
@@ -1137,6 +1164,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("size");
     // Test case: current_entry_size
     {
       EntryHolder eh(archive_entry_new());
@@ -1154,6 +1182,7 @@ int main() {
       a.current_entry = nullptr;
     }
 
+    cases.start("filetype");
     // Test case: current_entry_filetype
     {
       EntryHolder eh(archive_entry_new());
@@ -1170,6 +1199,7 @@ int main() {
 
       a.current_entry = nullptr;
     }
+    cases.finish();
   } catch (const std::exception &ex) {
     std::cerr << "Archive current_entry_metadata test failed: " << ex.what() << std::endl;
     return 1;

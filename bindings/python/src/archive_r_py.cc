@@ -418,7 +418,7 @@ public:
       throw py::value_error("entry is no longer valid for set_descent");
     }
     live_entry_->set_descent(enabled);
-    descent_enabled_ = enabled;
+    descent_enabled_ = live_entry_->descent_enabled();
   }
 
   bool descent_enabled() const { return descent_enabled_; }
@@ -444,11 +444,10 @@ public:
     }
 
     live_entry_->set_multi_volume_group(base_name, options);
+    descent_enabled_ = live_entry_->descent_enabled();
   }
 
   py::bytes read(std::optional<ssize_t> size = std::nullopt) {
-    Entry &entry_ref = entry_for_read();
-
     const ssize_t requested = size.has_value() ? *size : -1;
     if (requested == 0) {
       return py::bytes();
@@ -461,7 +460,7 @@ public:
       }
       const auto as_size = static_cast<size_t>(requested);
       std::vector<uint8_t> buffer(as_size);
-      ssize_t bytes_read = entry_ref.read(buffer.data(), buffer.size());
+      ssize_t bytes_read = read_chunk(buffer.data(), buffer.size());
       if (bytes_read < 0) {
         throw py::value_error("Failed to read entry data");
       }
@@ -476,7 +475,7 @@ public:
 
     std::vector<uint8_t> chunk(64 * 1024);
     while (true) {
-      ssize_t bytes_read = entry_ref.read(chunk.data(), chunk.size());
+      ssize_t bytes_read = read_chunk(chunk.data(), chunk.size());
       if (bytes_read < 0) {
         throw py::value_error("Failed to read entry data");
       }
@@ -510,7 +509,14 @@ public:
   }
 
 private:
-  Entry &entry_for_read() { return live_entry_ ? *live_entry_ : detached_entry_; }
+  ssize_t read_chunk(void *buffer, size_t size) {
+    Entry &entry = live_entry_ ? *live_entry_ : detached_entry_;
+    const auto count = entry.read(buffer, size);
+    if (count >= 0) {
+      descent_enabled_ = entry.descent_enabled();
+    }
+    return count;
+  }
 
   // Cached data
   std::string path_;

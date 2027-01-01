@@ -7,6 +7,7 @@
 #include "archive_r/traverser.h"
 #include "archive_stack_orchestrator.h"
 #include "entry_read_helpers.h"
+#include "test_report.h"
 
 #include <algorithm>
 #include <fstream>
@@ -291,12 +292,12 @@ bool test_random_access_rewind() {
 int main() {
   std::cout << "=== ArchiveStackOrchestrator::read_head verification ===" << std::endl;
 
-  const bool ok_root = test_read_root_archive_file();
-  const bool ok_multi = test_read_root_multi_volume();
-  const bool ok_nested = test_read_nested_entry();
-  const bool ok_empty = test_empty_path_error();
-  const bool ok_missing = test_nonexistent_path_reports_error();
-  const bool ok_rewind = test_random_access_rewind();
+  const bool ok_root = test_report::record("read_root_archive_file", test_read_root_archive_file());
+  const bool ok_multi = test_report::record("read_root_multi_volume", test_read_root_multi_volume());
+  const bool ok_nested = test_report::record("read_nested_entry", test_read_nested_entry());
+  const bool ok_empty = test_report::record("empty_path_error", test_empty_path_error());
+  const bool ok_missing = test_report::record("nonexistent_path_reports_error", test_nonexistent_path_reports_error());
+  const bool ok_rewind = test_report::record("random_access_rewind", test_random_access_rewind());
 
   const bool all_ok = ok_root && ok_multi && ok_nested && ok_empty && ok_missing && ok_rewind;
   if (!all_ok) {

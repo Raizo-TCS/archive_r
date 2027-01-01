@@ -90,6 +90,9 @@ target_link_libraries(find_and_traverse archive_r_core ${LibArchive_LIBRARIES})
 # ========================================
 # Tests
 # ========================================
+add_executable(test_nested_root_acceptance test/test_nested_root_acceptance.cc)
+target_link_libraries(test_nested_root_acceptance archive_r_core ${LibArchive_LIBRARIES})
+
 add_executable(test_iterator test/test_iterator.cc)
 target_link_libraries(test_iterator archive_r_core ${LibArchive_LIBRARIES})
 
@@ -146,10 +149,6 @@ target_link_libraries(test_error_handling_step0 archive_r_core ${LibArchive_LIBR
 
 add_executable(test_data_source_reader_read test/test_data_source_reader_read.cc)
 target_link_libraries(test_data_source_reader_read archive_r_core ${LibArchive_LIBRARIES})
-
-# test_stress_ultimate_validation uses old API (ICallback) - disabled
-# add_executable(test_stress_ultimate_validation test/test_stress_ultimate_validation.cc)
-# target_link_libraries(test_stress_ultimate_validation archive_r_core ${LibArchive_LIBRARIES})
 
 add_executable(test_stress_multi_volume_source test/test_stress_multi_volume_source.cc)
 target_link_libraries(test_stress_multi_volume_source archive_r_core ${LibArchive_LIBRARIES})

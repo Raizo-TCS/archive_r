@@ -3,6 +3,7 @@
 
 #include "archive_r/entry.h"
 #include "archive_r/traverser.h"
+#include "test_report.h"
 
 #include <cstdint>
 #include <iostream>
@@ -145,6 +146,7 @@ int main(int argc, char *argv[]) {
   (void)argc;
   (void)argv;
   std::cout << "Filesystem metadata identity verification skipped on Windows" << std::endl;
+  test_report::skip("main");
   return 0;
 }
 

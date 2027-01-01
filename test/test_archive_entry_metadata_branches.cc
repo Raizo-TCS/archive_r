@@ -2,6 +2,7 @@
 // Copyright (c) 2025 archive_r Team
 
 #include "archive_type.h"
+#include "test_report.h"
 
 #include <archive_entry.h>
 
@@ -112,8 +113,10 @@ void set_acl_simple(struct archive_entry *e) {
 } // namespace
 
 int main() {
-  bool ok = true;
+  test_report::Cases cases;
+  bool &ok = cases.ok;
 
+  cases.start("utf8");
   // Case 1: pathname_utf8 path
   {
     struct archive_entry *e = archive_entry_new();
@@ -143,6 +146,7 @@ int main() {
     archive_entry_free(e);
   }
 
+  cases.start("fallback");
   // Case 2: fallback branches (non-utf8 variants)
   {
     struct archive_entry *e = archive_entry_new();
@@ -162,6 +166,7 @@ int main() {
     archive_entry_free(e);
   }
 
+  cases.start("missing");
   // Case 3: explicit absences to cover initializer-false paths
   {
     struct archive_entry *e = archive_entry_new();
@@ -180,6 +185,7 @@ int main() {
     archive_entry_free(e);
   }
 
+  cases.start("unset");
   // Case 4: uid/gid “has_*” false branches + time/is_set false branches
   {
     struct archive_entry *e = archive_entry_new();
@@ -204,6 +210,7 @@ int main() {
     archive_entry_free(e);
   }
 
+  cases.start("encryption");
   // Case 5: encryption flags (value <0 / ==0 / !=0)
   {
     const std::unordered_set<std::string> keys = { "pathname", "is_data_encrypted", "is_metadata_encrypted", "is_encrypted" };
@@ -242,6 +249,7 @@ int main() {
     }
   }
 
+  cases.start("acl_xattr_sparse");
   // Case 6: ACL + xattr/sparse counts with wants true/false
   {
     struct archive_entry *e = archive_entry_new();
@@ -261,6 +269,7 @@ int main() {
     archive_entry_free(e);
   }
 
+  cases.start("empty_collections");
   // Case 7: wants true but xattr/sparse are empty (count==0 paths)
   {
     struct archive_entry *e = archive_entry_new();
@@ -272,7 +281,7 @@ int main() {
     archive_entry_free(e);
   }
 
-  if (!expect(ok, "archive_entry metadata branch tests failed")) {
+  if (!expect(cases.finish(), "archive_entry metadata branch tests failed")) {
     return 1;
   }
 

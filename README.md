@@ -501,11 +501,28 @@ This design allows processing valid entries even when some are corrupted.
 
 ```bash
 cd archive_r
-./run_tests.sh                # core tests
+./run_tests.sh                # core tests and examples
+./run_tests.sh --all          # include the Ruby gem and local Python extension
 ./bindings/ruby/run_binding_tests.sh
 ./bindings/python/run_binding_tests.sh
 ```
-Core tests run via `run_tests.sh`; Ruby/Python binding suites live in the dedicated scripts under `bindings/` (these scripts are also called from CI).
+The runner uses Python 3 and its standard library for reporting. The default
+run writes `build/logs/core-items.csv`. A full run requires both bindings and
+writes `build/logs/test-items.csv`. Each row identifies a suite, item and
+status (`passed`, `failed`, `skipped` or `not_run`). Repeated operations
+within a single case count once. The reporting tool's own tests run separately.
+
+Register each case in [test/test_items.txt](test/test_items.txt). Use a lone
+`main` for a single C++ case, or report individual results with
+[test/test_report.h](test/test_report.h). For bindings, use named Minitest
+methods or unittest methods and subtests. Update the plan when adding or
+renaming cases. Missing, duplicate and unexpected results fail the run.
+
+CI reports the components selected for each job and uploads the item CSV
+with its logs. To reproduce the combined report for an existing set of logs,
+run `python3 test/report_items.py core ruby python`. This reads the last log
+for each selected component. The installed wheel and the local extension
+both write the Python log, so only the most recent Python run is counted.
 
 ---
 

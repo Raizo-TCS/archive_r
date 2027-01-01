@@ -41,6 +41,19 @@ jobs:
       - name: Test
         run: ./run_tests.sh --wrapper-timeout 0
 
+      - name: Report test items
+        if: ${{ !cancelled() }}
+        run: python3 test/report_items.py core
+
+      - name: Upload test items
+        if: ${{ always() && env.ACT != 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: coverage-test-items-${{ github.sha }}
+          path: build/logs/test-items.csv
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Generate coverage report
         run: |
           set -euo pipefail

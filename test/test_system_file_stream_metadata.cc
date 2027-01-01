@@ -2,6 +2,7 @@
 // Copyright (c) 2025 archive_r Team
 
 #include "system_file_stream.h"
+#include "test_report.h"
 
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025 archive_r Team
@@ -67,13 +68,16 @@ struct TempDir {
 } // namespace
 
 int main() {
-  bool ok = true;
+  test_report::Cases cases;
+  bool &ok = cases.ok;
 
+  cases.start("empty_hierarchy");
   {
     FilesystemMetadataInfo empty = collect_root_path_metadata(PathHierarchy{}, std::unordered_set<std::string>{ "pathname" });
     ok = expect(empty.metadata.empty(), "Expected empty metadata for empty hierarchy") && ok;
   }
 
+  cases.start("non_single");
   {
     PathHierarchy non_single_root;
     non_single_root.emplace_back(PathEntry::multi_volume({ "a", "b" }));
@@ -100,6 +104,7 @@ int main() {
     out << "hello";
   }
 
+  cases.start("file");
   {
     PathHierarchy h;
     h.emplace_back(PathEntry::single(regular_path.string()));
@@ -124,6 +129,7 @@ int main() {
 #if !defined(_WIN32)
   // Exercise needs_stat short-circuit terms independently (system_file_stream.cc: needs_stat).
   // We avoid asserting uname/gname presence because NSS configuration can vary.
+  cases.start("gid");
   {
     PathHierarchy h;
     h.emplace_back(PathEntry::single(regular_path.string()));
@@ -133,6 +139,7 @@ int main() {
     ok = expect(info.metadata.find("gid") != info.metadata.end(), "Expected gid metadata when requested") && ok;
   }
 
+  cases.start("uname");
   {
     PathHierarchy h;
     h.emplace_back(PathEntry::single(regular_path.string()));
@@ -141,6 +148,7 @@ int main() {
     ok = expect(info.filetype != 0, "Expected filetype to be set (uname-only)") && ok;
   }
 
+  cases.start("gname");
   {
     PathHierarchy h;
     h.emplace_back(PathEntry::single(regular_path.string()));
@@ -148,9 +156,14 @@ int main() {
     FilesystemMetadataInfo info = collect_root_path_metadata(h, std::unordered_set<std::string>{ "gname" });
     ok = expect(info.filetype != 0, "Expected filetype to be set (gname-only)") && ok;
   }
+#else
+  test_report::skip("gid");
+  test_report::skip("uname");
+  test_report::skip("gname");
 #endif
 
   // allowed_keys empty: metadata should be empty, but size/filetype should still be populated.
+  cases.start("empty_keys");
   {
     PathHierarchy h;
     h.emplace_back(PathEntry::single(regular_path.string()));
@@ -163,6 +176,7 @@ int main() {
   // allowed_keys non-empty but does not contain any recognized keys:
   // - exercises wants("...")==false paths
   // - ensures needs_stat short-circuit terms can be evaluated as false
+  cases.start("unknown_keys");
   {
     PathHierarchy h;
     h.emplace_back(PathEntry::single(regular_path.string()));
@@ -173,6 +187,7 @@ int main() {
   }
 
   // Exercise wants("pathname")==false while still populating some metadata.
+  cases.start("filetype");
   {
     PathHierarchy h;
     h.emplace_back(PathEntry::single(regular_path.string()));
@@ -181,6 +196,7 @@ int main() {
     ok = expect(info.metadata.find("filetype") != info.metadata.end(), "Expected filetype when requested") && ok;
   }
 
+  cases.start("directory");
   {
     PathHierarchy h;
     h.emplace_back(PathEntry::single(dir_path.string()));
@@ -191,6 +207,7 @@ int main() {
   }
 
   // size metadata should be present even for empty files (size==0) when stat succeeds.
+  cases.start("empty_file");
   {
     const auto empty_path = root / "empty.txt";
     { std::ofstream out(empty_path, std::ios::binary | std::ios::trunc); }
@@ -205,6 +222,7 @@ int main() {
     }
   }
 
+  cases.start("missing");
   {
     PathHierarchy h;
     h.emplace_back(PathEntry::single(missing_path.string()));
@@ -213,6 +231,7 @@ int main() {
     ok = expect(info.metadata.empty(), "Expected empty metadata for missing path") && ok;
   }
 
+  cases.start("split");
   {
     PathHierarchy h;
     h.emplace_back(PathEntry::single(regular_path.string()));
@@ -226,6 +245,7 @@ int main() {
     }
   }
 
+  cases.start("symlink");
   {
     try {
       std::filesystem::create_symlink(regular_path, link_path);
@@ -234,11 +254,12 @@ int main() {
       FilesystemMetadataInfo info = collect_root_path_metadata(h, std::unordered_set<std::string>{ "filetype", "size" });
       ok = expect(!info.metadata.empty(), "Expected metadata for symlink path") && ok;
     } catch (const std::exception &) {
+      cases.skip_current();
       // Symlink creation may be disallowed; skip.
     }
   }
 
-  if (!ok) {
+  if (!cases.finish()) {
     return 1;
   }
 

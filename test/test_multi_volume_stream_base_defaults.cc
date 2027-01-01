@@ -2,6 +2,7 @@
 // Copyright (c) 2025 archive_r Team
 
 #include "archive_r/multi_volume_stream_base.h"
+#include "test_report.h"
 
 #include "archive_r/path_hierarchy_utils.h"
 
@@ -47,13 +48,17 @@ int main() {
   const PathHierarchy logical = make_single_path("/virtual/dummy");
   DummyStream stream(logical);
 
+  test_report::Cases cases;
+  cases.start("seek_within_single_part");
   if (!expect(stream.seek_within_single_part(0, SEEK_SET) == -1, "default seek_within_single_part should return -1")) {
     return 1;
   }
+  cases.start("size_of_single_part");
   if (!expect(stream.size_of_single_part(logical) == -1, "default size_of_single_part should return -1")) {
     return 1;
   }
 
+  cases.finish();
   std::cout << "MultiVolumeStreamBase default seek/size exercised" << std::endl;
   return 0;
 }

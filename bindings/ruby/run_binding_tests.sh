@@ -9,6 +9,19 @@ RUBY_GEM_HOME="$BUILD_DIR/ruby_gem_home"
 RUBY_TEST_ENV=()
 RUBY_GEM_INSTALL_LOG="$LOG_DIR/ruby_gem_install.log"
 
+mkdir -p "$LOG_DIR"
+ITEM_LOG="$LOG_DIR/ruby-items.log"
+: > "$ITEM_LOG"
+
+skip_binding_tests() {
+    if [ "${CI:-}" = true ]; then
+        warn "$1 - required in CI"
+        exit 1
+    fi
+    info "$1 - skipping Ruby tests"
+    exit 0
+}
+
 info() { echo "[ruby-binding] $*"; }
 warn() { echo "[ruby-binding][warn] $*" >&2; }
 error() { echo "[ruby-binding][error] $*" >&2; }
@@ -107,19 +120,20 @@ prepare_ruby_gem_env() {
 }
 
 if [ ! -f "$BINDING_DIR/archive_r.gemspec" ]; then
-    info "Ruby binding sources not found - skipping Ruby tests"
-    exit 0
+    skip_binding_tests "Ruby binding sources not found"
 fi
 
 if ! prepare_ruby_gem_env; then
-    info "Ruby gem setup unavailable - skipping Ruby tests"
-    exit 0
+    skip_binding_tests "Ruby gem setup unavailable"
 fi
 
 pushd "$BINDING_DIR" >/dev/null
-if env "${RUBY_TEST_ENV[@]}" ruby test/test_traverser.rb > "$LOG_DIR/ruby_test.log" 2>&1; then
+if env "${RUBY_TEST_ENV[@]}" ARCHIVE_R_CASE_LOG=../../build/logs/ruby-items.log ruby test/test_traverser.rb > "$LOG_DIR/ruby_test.log" 2>&1; then
+    printf 'exit\truby\t0\n' >> "$ITEM_LOG"
+    cat "$LOG_DIR/ruby_test.log"
     info "Ruby binding tests passed"
 else
+    printf 'exit\truby\t%s\n' "$?" >> "$ITEM_LOG"
     error "Ruby binding tests failed"
     echo "--- Ruby Test Output ---"
     cat "$LOG_DIR/ruby_test.log"

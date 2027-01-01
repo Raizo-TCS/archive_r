@@ -721,6 +721,9 @@ verify_python_package_installation() {
     local dist_dir="$1"
     local venv_dir="$BUILD_DIR/bindings/python/package_test_env"
 
+    local item_log="$BUILD_DIR/logs/python-items.log"
+    mkdir -p "$BUILD_DIR/logs" || return 1
+    : > "$item_log" || return 1
     log_info "Verifying Python wheel inside temporary virtual environment..."
 
     if ! create_python_virtualenv "$venv_dir"; then
@@ -741,7 +744,7 @@ verify_python_package_installation() {
         return 1
     fi
 
-    "$venv_python" -m pip install --upgrade pip
+    "$venv_python" -m pip install --upgrade pip || return 1
 
     local wheel_path
     wheel_path=$(find "$dist_dir" -maxdepth 1 -type f -name "*.whl" | head -n 1)
@@ -750,10 +753,19 @@ verify_python_package_installation() {
         return 1
     fi
 
-    "$venv_pip" install "$wheel_path"
+    "$venv_pip" install "$wheel_path" || return 1
 
     # Run the binding tests using the installed package only.
-    ARCHIVE_R_TEST_USE_LOCAL_SOURCE=0 "$venv_python" "$ROOT_DIR/bindings/python/test/test_traverser.py"
+    local test_log="$BUILD_DIR/logs/python_test.log"
+    if ARCHIVE_R_CASE_LOG="$item_log" ARCHIVE_R_TEST_USE_LOCAL_SOURCE=0 "$venv_python" "$ROOT_DIR/bindings/python/test/test_traverser.py" > "$test_log" 2>&1; then
+        printf 'exit\tpython\t0\n' >> "$item_log" || return 1
+    else
+        printf 'exit\tpython\t%s\n' "$?" >> "$item_log"
+        cat "$test_log"
+        log_error "Installed Python wheel tests failed"
+        return 1
+    fi
+    cat "$test_log"
 
     log_success "Python wheel installation verified ($venv_dir)"
     return 0

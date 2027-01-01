@@ -23,6 +23,23 @@ class TestTraverser < Minitest::Test
     end
   end
 
+  def run
+    result = super
+    if ENV['ARCHIVE_R_CASE_LOG']
+      status = if result.skipped?
+                 'skipped'
+               elsif result.passed?
+                 'passed'
+               else
+                 'failed'
+               end
+      File.open(ENV.fetch('ARCHIVE_R_CASE_LOG'), 'a') do |log|
+        log.puts [status, 'ruby', name].join("\t")
+      end
+    end
+    result
+  end
+
   def setup
     # Assuming test archives are available in ../../test_data/
     @test_data_dir = File.expand_path('../../../test_data', __dir__)
@@ -70,6 +87,60 @@ class TestTraverser < Minitest::Test
         saved << entry
       end
       assert_equal %w[AAAA BBBB], saved.map(&:read)
+    end
+  end
+
+  def nested_options(mode)
+    { formats: ['tar'], nested_read: mode, nested_read_limit: mode == :stream ? 0 : 1_000_000,
+      nested_cache_bytes: mode == :cache ? 64 : 0 }
+  end
+
+  %i[stream spool replay cache].product([false, true]).each do |mode, resume|
+    define_method("test_read_controls_nested_descent_#{mode}_#{resume}") do
+      children = []
+      siblings = []
+      parents = []
+      Archive_r::Traverser.new(@simple_archive, nested_options(mode)).each do |entry|
+        if entry.depth == 1 && entry.name == 'level1.tar.gz'
+          parents << entry
+          assert_equal "\x1f".b, entry.read(1)
+          entry.set_descent(true) if resume
+        elsif entry.depth > 1
+          assert resume, "unexpected descent for #{mode}"
+          if entry.name == 'deep.txt'
+            children << [entry.depth, entry.read]
+            assert_empty entry.read
+          end
+        elsif entry.depth == 1
+          siblings << entry.name
+        end
+      end
+      assert_equal 1, parents.size
+      assert_equal "\x1f".b, parents.first.read(1)
+      assert_equal(resume ? [[4, "deep content\n"]] : [], children, mode.to_s)
+      assert_equal ['root.txt'], siblings
+    end
+  end
+
+  %i[spool replay cache].each do |mode|
+    define_method("test_nested_split_stream_reopens_after_interruption_#{mode}") do
+      payload = File.binread(@simple_archive)
+      Archive_r.register_stream_factory(lambda { |path| PayloadStream.new(path, payload) })
+      traverser = Archive_r::Traverser.new(@simple_archive, nested_options(mode))
+      saved = []
+      traverser.each do |entry|
+        if entry.name.start_with?('archive.tar.gz.part')
+          entry.set_multi_volume_group('archive.tar.gz')
+        elsif entry.name == 'archive_data.txt'
+          saved << entry
+          break
+        end
+      end
+      assert_equal 1, saved.size, mode.to_s
+      assert_equal 3, saved.first.path_hierarchy[-2].length
+      assert_equal 'Y' * 139, saved.first.read
+      assert_empty saved.first.read
+      assert_equal 1, traverser.each.count { |entry| entry.name == 'deep.txt' }
     end
   end
 

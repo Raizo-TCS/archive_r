@@ -6,6 +6,7 @@
 #include "archive_r/path_hierarchy.h"
 #include "archive_r/traverser.h"
 #include "system_file_stream.h"
+#include "test_report.h"
 
 #include <atomic>
 #include <iostream>
@@ -175,15 +176,15 @@ bool test_thread_safe_factory_registration() {
 int main() {
   bool all_passed = true;
 
-  const bool custom_factory = test_custom_factory_registration();
+  const bool custom_factory = test_report::record("custom_factory_registration", test_custom_factory_registration());
   report_result("custom_root_stream_factory", custom_factory);
   all_passed = all_passed && custom_factory;
 
-  const bool default_fallback = test_default_factory_fallback();
+  const bool default_fallback = test_report::record("default_factory_fallback", test_default_factory_fallback());
   report_result("root_stream_default_fallback", default_fallback);
   all_passed = all_passed && default_fallback;
 
-  const bool concurrent_registration = test_thread_safe_factory_registration();
+  const bool concurrent_registration = test_report::record("thread_safe_factory_registration", test_thread_safe_factory_registration());
   report_result("root_stream_factory_thread_safety", concurrent_registration);
   all_passed = all_passed && concurrent_registration;
 

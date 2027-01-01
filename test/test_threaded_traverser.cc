@@ -3,9 +3,12 @@
 
 #include "archive_r/path_hierarchy.h"
 #include "archive_r/traverser.h"
+#include "test_report.h"
 
+#include "entry_read_helpers.h"
 #include <atomic>
 #include <exception>
+#include <future>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -88,6 +91,26 @@ bool verify_parallel_traversers(const std::string &archive_path, size_t thread_c
   return true;
 }
 
+bool verify_nested_reader(const std::string &mode) {
+  TraverserOptions options;
+  options.formats = { "tar" };
+  options.nested_read = mode;
+  options.nested_read_limit = mode == "stream" ? 0 : 1000000;
+  options.nested_cache_bytes = mode == "cache" ? 64 : 0;
+  std::vector<Entry> saved;
+  for (Entry &entry : Traverser("test_data/deeply_nested.tar.gz", options)) {
+    if (entry.depth() == 4 && entry.name() == "deep.txt") {
+      saved.push_back(entry);
+      break;
+    }
+  }
+  if (saved.size() != 1) {
+    return false;
+  }
+  const auto body = test_helpers::read_entry_fully(saved.front(), 3);
+  return std::string(body.begin(), body.end()) == "deep content\n";
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -117,6 +140,8 @@ int main(int argc, char **argv) {
 
   std::cout << "Baseline: entries=" << baseline.entries << " files=" << baseline.files << " max_depth=" << baseline.max_depth << std::endl;
 
+  test_report::Cases cases;
+  cases.start("parallel_traversal");
   for (int iteration = 1; iteration <= iterations; ++iteration) {
     std::cout << "Iteration " << iteration << "/" << iterations << std::endl;
     if (!verify_parallel_traversers(archive_path, thread_count, baseline)) {
@@ -125,6 +150,19 @@ int main(int argc, char **argv) {
     }
   }
 
+  std::vector<std::pair<std::string, std::future<bool>>> readers;
+  for (const std::string mode : { "stream", "spool", "replay", "cache" }) {
+    readers.emplace_back(mode, std::async(std::launch::async, verify_nested_reader, mode));
+  }
+  for (auto &[mode, reader] : readers) {
+    cases.start("parallel/" + mode);
+    if (!reader.get()) {
+      std::cerr << "Parallel nested read failed after early exit" << std::endl;
+      return 1;
+    }
+  }
+
+  cases.finish();
   std::cout << "Parallel traverser verification succeeded for " << iterations << " iteration(s)." << std::endl;
 
   return 0;

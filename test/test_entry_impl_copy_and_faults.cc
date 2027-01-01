@@ -6,6 +6,7 @@
 #include "archive_r/path_hierarchy.h"
 #include "archive_r/traverser.h"
 #include "archive_stack_orchestrator.h"
+#include "test_report.h"
 
 #include <iostream>
 #include <memory>
@@ -47,6 +48,8 @@ int main() {
   });
 
   try {
+    test_report::Cases cases;
+    cases.start("control_fault");
     // 1) Fault paths: calling control methods on non-traverser-managed Entry should fault.
     faults.reset();
     {
@@ -61,6 +64,7 @@ int main() {
       }
     }
 
+    cases.start("read_error");
     // 2) Read error path: synchronize failure should emit fault and return -1.
     faults.reset();
     {
@@ -75,6 +79,7 @@ int main() {
       }
     }
 
+    cases.start("detached_read");
     // 3) Read success path + orchestrator detachment branch.
     // Pass a traverser-managed orchestrator that has depth==0 to trigger detachment.
     faults.reset();
@@ -93,6 +98,7 @@ int main() {
       }
     }
 
+    cases.start("copy");
     // 4) Entry copy operations exercise Entry::{copy ctor, copy assignment}.
     {
       auto original = Entry::create(make_single_path("test_data/no_uid.zip"), nullptr, true);
@@ -102,6 +108,7 @@ int main() {
       (void)copy;
     }
 
+    cases.start("archived_options");
     // 4b) Entry copy with archived options (use_archive_metadata==true):
     //     - original is traverser-managed (has orchestrator)
     //     - copy has _orchestrator==nullptr but preserves _archive_options
@@ -126,6 +133,7 @@ int main() {
       }
     }
 
+    cases.start("default_options");
     // 4c) Entry copy with no archived options: copy.read() exercises value_or(default) path.
     {
       auto original = Entry::create(make_single_path("test_data/no_uid.zip"), nullptr, true);
@@ -137,6 +145,7 @@ int main() {
       }
     }
 
+    cases.start("empty_name");
     // 5) Test name() with empty hierarchy
     {
       auto e = Entry::create(PathHierarchy{}, nullptr, true);
@@ -146,6 +155,7 @@ int main() {
       }
     }
 
+    cases.start("empty_read");
     // 5b) Read error path: empty hierarchy should fail synchronize_to_hierarchy,
     //     preserving the synchronization error as the only notification.
     faults.reset();
@@ -164,6 +174,7 @@ int main() {
       }
     }
 
+    cases.start("missing_read");
     // 6) Test read() error paths
     {
       auto e = Entry::create(make_single_path("nonexistent_file"), nullptr, true);
@@ -181,7 +192,9 @@ int main() {
     // On POSIX, /dev/null is neither regular file nor directory nor symlink,
     // so collect_root_path_metadata() leaves filetype==0.
     // When an archive orchestrator exists at matching depth, Entry forces AE_IFREG.
+    cases.finish();
 #if !defined(_WIN32)
+    cases.start("unknown_type");
     {
       const std::string special = "/dev/null";
       if (std::filesystem::exists(special)) {
@@ -197,9 +210,12 @@ int main() {
         if (!expect(!e->is_directory(), "fallback-marked entry should not be a directory")) {
           return 1;
         }
+      } else {
+        cases.skip_current();
       }
     }
 
+    cases.start("fallback_conditions");
     // 8) Exercise the other short-circuit outcomes around the fallback condition.
     //    These cases are purely for coverage/branch completeness.
     {
@@ -240,10 +256,16 @@ int main() {
             return 1;
           }
         }
+      } else {
+        cases.skip_current();
       }
     }
+#else
+    test_report::skip("unknown_type");
+    test_report::skip("fallback_conditions");
 #endif
 
+    cases.finish();
   } catch (const std::exception &ex) {
     std::cerr << "Entry impl copy/fault test failed: " << ex.what() << std::endl;
     return 1;

@@ -4,6 +4,7 @@
 #include "archive_r/path_hierarchy.h"
 #include "archive_r/path_hierarchy_utils.h"
 #include "entry_position.h"
+#include "test_report.h"
 
 #include <iostream>
 #include <string>
@@ -379,16 +380,16 @@ bool test_pathhierarchy_prefix_until_bounds() {
 
 int main() {
   bool ok = true;
-  ok &= test_part_positions();
-  ok &= test_component_at();
-  ok &= test_volume_helpers();
-  ok &= test_flatten_and_display();
-  ok &= test_merge_multi_volume_sources();
-  ok &= test_sort_hierarchies();
-  ok &= test_compare_entries_multivolume_size_mismatch();
-  ok &= test_compare_entries_single_ordering_branches();
-  ok &= test_compare_hierarchies_size_mismatch_branches();
-  ok &= test_pathhierarchy_prefix_until_bounds();
+  ok &= test_report::record("part_positions", test_part_positions());
+  ok &= test_report::record("component_at", test_component_at());
+  ok &= test_report::record("volume_helpers", test_volume_helpers());
+  ok &= test_report::record("flatten_and_display", test_flatten_and_display());
+  ok &= test_report::record("merge_multi_volume_sources", test_merge_multi_volume_sources());
+  ok &= test_report::record("sort_hierarchies", test_sort_hierarchies());
+  ok &= test_report::record("compare_entries_multivolume_size_mismatch", test_compare_entries_multivolume_size_mismatch());
+  ok &= test_report::record("compare_entries_single_ordering_branches", test_compare_entries_single_ordering_branches());
+  ok &= test_report::record("compare_hierarchies_size_mismatch_branches", test_compare_hierarchies_size_mismatch_branches());
+  ok &= test_report::record("pathhierarchy_prefix_until_bounds", test_pathhierarchy_prefix_until_bounds());
 
   if (!ok) {
     return 1;

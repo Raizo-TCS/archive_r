@@ -2,6 +2,7 @@
 // Copyright (c) 2025 archive_r Team
 
 #include "archive_type.h"
+#include "test_report.h"
 
 #include <archive.h>
 #include <iostream>
@@ -25,14 +26,17 @@ bool expect(bool condition, const char *message) {
 } // namespace
 
 int main() {
-  bool ok = true;
+  test_report::Cases cases;
+  bool &ok = cases.ok;
 
+  cases.start("null_deleter");
   // Exercise archive_deleter null branch explicitly.
   {
     archive_deleter d;
     d(nullptr);
   }
 
+  cases.start("supported");
   // Supported format list should exercise the configure_formats() loop path.
   // Use an existing tar.gz test fixture (format=tar, filter=gzip) to avoid custom payload generation.
   try {
@@ -44,6 +48,7 @@ int main() {
     std::cerr << "Unexpected exception for supported format list: " << ex.what() << std::endl;
   }
 
+  cases.start("passphrases");
   // Non-empty passphrases should execute set_passphrases() loop body (even if archive is not encrypted).
   try {
     const std::string path = "test_data/deeply_nested.tar.gz";
@@ -54,6 +59,7 @@ int main() {
     std::cerr << "Unexpected exception for non-empty passphrases: " << ex.what() << std::endl;
   }
 
+  cases.start("unsupported");
   // Unsupported format should raise an EntryFaultError.
   try {
     (void)new_read_archive_common({}, { "__archive_r_unsupported_format__" }, [](struct archive *ar) {
@@ -69,6 +75,7 @@ int main() {
     std::cerr << "Unexpected exception type: " << ex.what() << std::endl;
   }
 
+  cases.start("rar");
   // Some libarchive builds may not support certain formats (e.g., rar).
   // If archive_read_support_format_* returns non-OK, configure_formats() should throw.
   {
@@ -89,6 +96,7 @@ int main() {
     }
   }
 
+  cases.start("skip_before_header");
   // skip_data() before reading any header should raise an EntryFaultError.
   try {
     const std::string path = "test_data/deeply_nested.tar.gz";
@@ -107,6 +115,7 @@ int main() {
     std::cerr << "Unexpected exception type: " << ex.what() << std::endl;
   }
 
+  cases.start("open_failure");
   // Open failure path should raise an EntryFaultError with the formatted message.
   try {
     (void)new_read_archive_common({}, {}, [](struct archive *ar) {
@@ -122,6 +131,7 @@ int main() {
     std::cerr << "Unexpected exception type: " << ex.what() << std::endl;
   }
 
+  cases.start("uninitialized_next");
   // Uninitialized archive handle should raise std::logic_error.
   try {
     DummyArchive a;
@@ -135,6 +145,7 @@ int main() {
     std::cerr << "Unexpected exception type: " << ex.what() << std::endl;
   }
 
+  cases.start("uninitialized_skip");
   try {
     DummyArchive a;
     (void)a.skip_data();
@@ -147,6 +158,7 @@ int main() {
     std::cerr << "Unexpected exception type: " << ex.what() << std::endl;
   }
 
+  cases.start("uninitialized_read");
   try {
     DummyArchive a;
     uint8_t buf[16] = {};
@@ -160,6 +172,7 @@ int main() {
     std::cerr << "Unexpected exception type: " << ex.what() << std::endl;
   }
 
+  cases.start("no_current");
   // No current_entry selected should return 0 for size/filetype.
   {
     DummyArchive a;
@@ -171,7 +184,7 @@ int main() {
     }
   }
 
-  if (!expect(ok, "archive_type error path tests failed")) {
+  if (!expect(cases.finish(), "archive_type error path tests failed")) {
     return 1;
   }
 

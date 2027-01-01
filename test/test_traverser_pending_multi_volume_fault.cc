@@ -3,6 +3,7 @@
 
 #include "archive_r/entry_fault.h"
 #include "archive_r/traverser.h"
+#include "test_report.h"
 
 #include <filesystem>
 #include <fstream>
@@ -66,6 +67,7 @@ int main() {
 #if defined(_WIN32)
   // Windows ACL handling differs; keep this test POSIX-only for determinism.
   std::cout << "[SKIP] pending multi-volume fault test (Windows)" << std::endl;
+  test_report::skip("main");
   return 0;
 #else
   TempDir temp;

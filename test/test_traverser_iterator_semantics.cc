@@ -2,6 +2,7 @@
 // Copyright (c) 2025 archive_r Team
 
 #include "archive_r/traverser.h"
+#include "test_report.h"
 
 #include <cerrno>
 #include <cstring>
@@ -61,8 +62,10 @@ struct TempDir {
 } // namespace
 
 int main() {
-  bool ok = true;
+  test_report::Cases cases;
+  bool &ok = cases.ok;
 
+  cases.start("end_dereference");
   // End iterator dereference should throw.
   try {
     TraverserOptions opts;
@@ -78,6 +81,7 @@ int main() {
     ok = false;
   }
 
+  cases.start("moved_from");
   // Moved-from iterators compare as expected.
   {
     TraverserOptions opts;
@@ -91,6 +95,7 @@ int main() {
     ok = expect(it0 != it2, "Expected moved-from iterator to compare unequal with a valid iterator") && ok;
   }
 
+  cases.start("self");
   // Iterator should compare equal with itself.
   {
     TraverserOptions opts;
@@ -99,6 +104,7 @@ int main() {
     ok = expect(it == it, "Expected iterator to compare equal with itself") && ok;
   }
 
+  cases.start("end_increment");
   // Incrementing end iterator should be a no-op.
   {
     TraverserOptions opts;
@@ -108,6 +114,7 @@ int main() {
     ok = expect(e == t.end(), "Expected ++end iterator to remain end") && ok;
   }
 
+  cases.start("move_assignment");
   // Move assignment should transfer the iterator state.
   {
     TraverserOptions opts;
@@ -118,6 +125,7 @@ int main() {
     ok = expect(dst != t.end(), "Expected move-assigned iterator to be valid") && ok;
   }
 
+  cases.start("no_recursion");
   // Directory traversal should disable recursion when descent is disabled.
   {
     TempDir temp;
@@ -169,7 +177,7 @@ int main() {
     ok = expect(!saw_child_file, "Expected NOT to visit nested file when recursion is disabled") && ok;
   }
 
-  if (!ok) {
+  if (!cases.finish()) {
     return 1;
   }
 

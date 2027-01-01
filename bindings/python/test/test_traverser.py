@@ -2,12 +2,15 @@
 # Copyright (c) 2025 archive_r Team
 
 import base64
+import gzip
 import io
+import itertools
 import os
 import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 
@@ -239,6 +242,57 @@ class TestTraverser(unittest.TestCase):
                 archive.addfile(info, io.BytesIO(body))
         return data.getvalue()
 
+    @staticmethod
+    def nested_options(mode):
+        return dict(formats=["tar"], nested_read=mode,
+                    nested_read_limit=0 if mode == "stream" else 1_000_000,
+                    nested_cache_bytes=64 if mode == "cache" else 0)
+
+    def test_read_controls_nested_descent(self):
+        for mode in ("stream", "spool", "replay", "cache"):
+            for resume in (False, True):
+                with self.subTest(mode=mode, resume=resume):
+                    children, siblings, parents = [], [], []
+                    for entry in archive_r.Traverser(self.simple_archive, **self.nested_options(mode)):
+                        if entry.depth == 1 and entry.name == "level1.tar.gz":
+                            parents.append(entry)
+                            self.assertEqual(entry.read(0), b"")
+                            self.assertTrue(entry.descent_enabled)
+                            self.assertEqual(entry.read(1), b"\x1f")
+                            self.assertFalse(entry.descent_enabled)
+                            if resume:
+                                entry.set_descent(True)
+                                self.assertTrue(entry.descent_enabled)
+                        elif entry.depth > 1:
+                            self.assertTrue(resume)
+                            if entry.name == "deep.txt":
+                                children.append((entry.depth, entry.read()))
+                                self.assertFalse(entry.descent_enabled)
+                                self.assertEqual(entry.read(), b"")
+                        elif entry.depth == 1:
+                            siblings.append(entry.name)
+                    self.assertEqual(len(parents), 1)
+                    self.assertEqual(parents[0].descent_enabled, resume)
+                    self.assertEqual(parents[0].read(1), b"\x1f")
+                    self.assertFalse(parents[0].descent_enabled)
+                    self.assertEqual(children, [(4, b"deep content\n")] if resume else [])
+                    self.assertEqual(siblings, ["root.txt"])
+
+    def test_group_registration_disables_descent(self):
+        parts = []
+        bodies = []
+        for entry in archive_r.Traverser(self.simple_archive, formats=["tar"]):
+            if entry.name.startswith("archive.tar.gz.part"):
+                self.assertTrue(entry.descent_enabled)
+                entry.set_multi_volume_group("archive.tar.gz")
+                self.assertFalse(entry.descent_enabled)
+                parts.append(entry)
+            elif entry.name == "archive_data.txt":
+                bodies.append(entry.read())
+        self.assertEqual(len(parts), 3)
+        self.assertFalse(any(part.descent_enabled for part in parts))
+        self.assertEqual(bodies, [b"Y" * 139])
+
     def test_saved_duplicate_entries(self):
         parents = [("child.tar", self.make_tar([("same", b"0000"), ("same", body)]))
                    for body in (b"AAAA", b"BBBB")]
@@ -282,11 +336,138 @@ class TestTraverser(unittest.TestCase):
                     self.assertEqual(seen, ["parent.tar", "part", "part", "same"] * 2)
                     self.assertEqual([entry.read() for entry in reversed(saved)], [b"WXYZ", b"ABCD"])
 
-    def test_nested_7z_parts_and_saved_read(self):
+    @staticmethod
+    def seven_zip_sample():
         # 7-Zip 23.01, Copy method, no timestamps. The only file is body.txt.
-        data = base64.b64decode(
+        return base64.b64decode(
             "N3q8ryccAATXhKbmEgAAAAAAAAA+AAAAAAAAAJWuOiluZXN0ZWQgc2VlayBzYW1wbGUBBAYAAQkS"
             "AAcLAQABAQAMEgAICgF68TL+AAAFARETAGIAbwBkAHkALgB0AHgAdAAAABkAFQYBACCAtIEAAA==")
+
+    @staticmethod
+    def make_zip(entries):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            for name, body in entries:
+                archive.writestr(name, body)
+        return data.getvalue()
+
+    def test_nested_format_matrix(self):
+        body = b"nested seek sample"
+        inners = {
+            "tar.gz": gzip.compress(self.make_tar([("body.txt", body)])),
+            "zip": self.make_zip([("body.txt", body)]),
+            "7z": self.seven_zip_sample(),
+        }
+        outers = {"tar": self.make_tar, "zip": self.make_zip}
+        for outer, inner, split, seekable in itertools.product(outers, inners, (False, True), (False, True)):
+            data = inners[inner]
+            middle = len(data) // 2
+            entries = ([("a.002", data[middle:]), ("a.001", data[:middle])]
+                       if split else [("child." + inner, data)])
+            payload = outers[outer](entries + [("after", b"tail")])
+            modes = ("spool", "replay", "cache") if inner == "7z" else ("stream", "spool", "replay", "cache")
+            for mode in modes:
+                with self.subTest(outer=outer, inner=inner, split=split, seekable=seekable, mode=mode):
+                    self.check_nested_payload(payload, seekable, mode, split, body)
+
+    def check_nested_payload(self, payload, seekable, mode, split, body):
+        options = self.nested_options(mode)
+        options["formats"] = ["tar", "zip", "7zip"]
+        faults = []
+        archive_r.on_fault(faults.append)
+        archive_r.register_stream_factory(
+            lambda path: self.PayloadStream(path, payload, supports_seek=seekable))
+        with archive_r.Traverser(self.simple_archive, **options) as reader:
+            for entry in reader:
+                if entry.name.startswith("a."):
+                    entry.set_multi_volume_group("child")
+                elif entry.name == "after":
+                    entry.set_descent(False)
+                elif entry.name == "body.txt":
+                    break
+            else:
+                self.fail("No nested entry before interruption")
+
+            names = []
+            for entry in reader:
+                if entry.name.startswith("a."):
+                    entry.set_multi_volume_group("child")
+                elif entry.name in ("after", "body.txt"):
+                    entry.set_descent(False)
+                    names.append(entry.name)
+            self.assertEqual(names, ["after", "body.txt"] if split else ["body.txt", "after"])
+
+        events, saved = [], []
+        for entry in archive_r.Traverser(self.simple_archive, **options):
+            if entry.name.startswith("a."):
+                entry.set_multi_volume_group("child")
+            elif entry.name == "body.txt":
+                if split:
+                    self.assertEqual(entry.path_hierarchy[1], ["a.001", "a.002"])
+                events.append((entry.depth, entry.read()))
+                saved.append(entry)
+            elif entry.name == "after":
+                events.append((entry.depth, entry.read()))
+        expected = [(2, body), (1, b"tail")]
+        self.assertEqual(events, expected[::-1] if split else expected)
+        self.assertEqual([e.read() for e in saved], [body])
+        self.assertEqual(faults, [])
+
+    def test_missing_middle_parts_resume_next_group(self):
+        # Removing the middle leaves invalid headers, regardless of file naming.
+        good = self.make_tar([("body.txt", b"ok")])
+        samples = (gzip.compress(good), self.make_zip([("body.txt", b"ok")]), self.seven_zip_sample())
+        for outer, make_outer in (("tar", self.make_tar), ("zip", self.make_zip)):
+            entries = []
+            for index, data in enumerate(samples):
+                entries.extend([(f"bad{index}.001", data[:1]), (f"bad{index}.003", data[-1:])])
+            payload = make_outer(entries + [("good.001", good), ("after", b"tail")])
+            for mode, seekable in itertools.product(("spool", "replay", "cache"), (False, True)):
+                with self.subTest(outer=outer, mode=mode, seekable=seekable):
+                    faults, seen = [], []
+                    archive_r.register_stream_factory(
+                        lambda path: self.PayloadStream(path, payload, supports_seek=seekable))
+                    archive_r.on_fault(faults.append)
+                    options = self.nested_options(mode)
+                    options["formats"] = ["tar", "zip", "7zip"]
+                    for entry in archive_r.Traverser(self.simple_archive, **options):
+                        if entry.name.endswith((".001", ".003")):
+                            entry.set_multi_volume_group(entry.name.split(".")[0])
+                        elif entry.depth > 0:
+                            seen.append((entry.name, entry.read()))
+                    self.assertEqual(seen, [("after", b"tail"), ("body.txt", b"ok")])
+                    self.assertEqual([f["hierarchy"][-1] for f in faults],
+                                     [[f"bad{i}.001", f"bad{i}.003"] for i in range(3)])
+
+    def test_zip_passphrases(self):
+        # Info-ZIP: zip -X -j -P archive-r-test protected.zip test_data/deep.txt
+        payload = base64.b64decode(
+            "UEsDBAoACQAAAAADW1tZDi74FgAAAAoAAAAIAAAAZGVlcC50eHQ+n2+1IjQ+FMAINBb7yV+T0hvM"
+            "mLlTUEsHCFkOLvgWAAAACgAAAFBLAQIeAwoACQAAAAADW1tZDi74FgAAAAoAAAAIAAAAAAAAAAEA"
+            "AAC0gQAAAABkZWVwLnR4dFBLBQYAAAAAAQABADYAAABMAAAAAAA=")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "protected.zip"
+            path.write_bytes(payload)
+            for keys in ([], ["wrong"], ["wrong", "archive-r-test"]):
+                with self.subTest(candidates=len(keys)):
+                    faults = []
+                    archive_r.on_fault(faults.append)
+                    saved = []
+                    for entry in archive_r.Traverser(str(path), passphrases=keys, formats=["zip"]):
+                        if entry.depth == 1:
+                            entry.set_descent(False)
+                            saved.append(entry)
+                    self.assertEqual([e.name for e in saved], ["deep.txt"])
+                    if "archive-r-test" in keys:
+                        self.assertEqual(saved[0].read(), b"Deep file\n")
+                        self.assertEqual(faults, [])
+                    else:
+                        with self.assertRaises(ValueError):
+                            saved[0].read()
+                        self.assertEqual([f["hierarchy"][-1] for f in faults], ["deep.txt"])
+
+    def test_nested_7z_parts_and_saved_read(self):
+        data = self.seven_zip_sample()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "outer.tar"
             path.write_bytes(self.make_tar([("a.002", data[40:]), ("a.001", data[:40]),
@@ -336,7 +517,7 @@ class TestTraverser(unittest.TestCase):
         for kwargs in (dict(nested_read="unknown"), dict(nested_read="spool"),
                        dict(nested_read_limit=1), dict(nested_read="cache", nested_read_limit=1),
                        dict(nested_read="replay", nested_read_limit=-1)):
-            with self.assertRaises(ValueError):
+            with self.subTest(**kwargs), self.assertRaises(ValueError):
                 archive_r.Traverser(self.simple_archive, **kwargs)
 
         child = self.make_tar([("same", b"body")])
@@ -346,36 +527,38 @@ class TestTraverser(unittest.TestCase):
             faults = []
             archive_r.on_fault(faults.append)
             for mode in ("spool", "replay", "cache"):
+                with self.subTest(mode=mode, limit=32):
+                    faults.clear()
+                    options = dict(nested_read=mode, nested_read_limit=32, formats=["tar"])
+                    if mode == "cache":
+                        options["nested_cache_bytes"] = 64
+                    seen = []
+                    for entry in archive_r.Traverser(path_hierarchy=[str(path)], **options):
+                        if entry.depth:
+                            seen.append(entry.name)
+                        if entry.name == "after":
+                            self.assertEqual(entry.read(), b"tail")
+                    self.assertEqual(seen, ["child.tar", "after"])
+                    self.assertEqual([f["hierarchy"] for f in faults], [[str(path), "child.tar"]])
+                    self.assertIn("nested_read_limit exceeded", faults[0]["message"])
+                    self.assertIn("source_offset=32", faults[0]["message"])
+
+            with self.subTest(saved=True):
                 faults.clear()
-                options = dict(nested_read=mode, nested_read_limit=32, formats=["tar"])
-                if mode == "cache":
-                    options["nested_cache_bytes"] = 64
-                seen = []
-                for entry in archive_r.Traverser(path_hierarchy=[str(path)], **options):
-                    if entry.depth:
-                        seen.append(entry.name)
+                saved = []
+                for entry in archive_r.Traverser(str(path), nested_read="spool", nested_read_limit=len(child)):
+                    if entry.name == "same":
+                        saved.append(entry)
+                        self.assertEqual(entry.read(), b"body")
                     if entry.name == "after":
-                        self.assertEqual(entry.read(), b"tail")
-                self.assertEqual(seen, ["child.tar", "after"])
+                        entry.set_descent(False)
+                self.assertFalse(faults)
+                self.assertEqual(len(saved), 1)
+                with self.assertRaises(ValueError):
+                    saved[0].read()
                 self.assertEqual([f["hierarchy"] for f in faults], [[str(path), "child.tar"]])
                 self.assertIn("nested_read_limit exceeded", faults[0]["message"])
-                self.assertIn("source_offset=32", faults[0]["message"])
-
-            faults.clear()
-            saved = []
-            for entry in archive_r.Traverser(str(path), nested_read="spool", nested_read_limit=len(child)):
-                if entry.name == "same":
-                    saved.append(entry)
-                    self.assertEqual(entry.read(), b"body")
-                if entry.name == "after":
-                    entry.set_descent(False)
-            self.assertFalse(faults)
-            self.assertEqual(len(saved), 1)
-            with self.assertRaises(ValueError):
-                saved[0].read()
-            self.assertEqual([f["hierarchy"] for f in faults], [[str(path), "child.tar"]])
-            self.assertIn("nested_read_limit exceeded", faults[0]["message"])
-            self.assertIn("source_offset=0", faults[0]["message"])
+                self.assertIn("source_offset=0", faults[0]["message"])
 
     def test_budget_is_shared_by_roots_and_reset_per_iteration(self):
         child = self.make_tar([("body", b"ok")])
@@ -797,5 +980,48 @@ class TestTraverser(unittest.TestCase):
         self.assertTrue(captured, 'Fault callback did not receive any faults')
         self.assertTrue(any('corrupt_inner.tar' in fault.get('path', '') for fault in captured))
 
+
+class ItemResult(unittest.TextTestResult):
+    """Report subtests in place of their parent, including individual failures."""
+
+    def startTest(self, test):
+        self.has_subtests = False
+        super().startTest(test)
+
+    def record(self, test, status):
+        if isinstance(test, unittest.TestCase) and hasattr(test, "test_case"):
+            self.has_subtests = True
+            name = test.test_case._testMethodName
+            parameters = ", ".join(f"{key}={value!r}" for key, value in test.params.items())
+            name += f"[{parameters}]"
+        elif self.has_subtests and status == "passed":
+            return
+        else:
+            name = test._testMethodName
+        with open(os.environ["ARCHIVE_R_CASE_LOG"], "a", encoding="utf-8") as log:
+            print(status, "python", name, sep="\t", file=log)
+
+    def addSubTest(self, test, subtest, err):
+        self.record(subtest, "passed" if err is None else "failed")
+        super().addSubTest(test, subtest, err)
+
+    def addSkip(self, test, reason):
+        self.record(test, "skipped")
+        super().addSkip(test, reason)
+
+    def addSuccess(self, test):
+        self.record(test, "passed")
+        super().addSuccess(test)
+
+    def addError(self, test, err):
+        self.record(test, "failed")
+        super().addError(test, err)
+
+    def addFailure(self, test, err):
+        self.record(test, "failed")
+        super().addFailure(test, err)
+
+
 if __name__ == '__main__':
-    unittest.main()
+    runner = unittest.TextTestRunner(resultclass=ItemResult) if os.getenv("ARCHIVE_R_CASE_LOG") else None
+    unittest.main(testRunner=runner)

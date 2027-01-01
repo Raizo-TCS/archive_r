@@ -4,6 +4,7 @@
 #include "archive_r/entry.h"
 #include "archive_r/path_hierarchy.h"
 #include "archive_r/path_hierarchy_utils.h"
+#include "test_report.h"
 
 #include "archive_stack_orchestrator.h"
 #include "entry_fault_error.h"
@@ -65,9 +66,11 @@ struct TempDir {
 } // namespace
 
 int main() {
-  bool ok = true;
+  test_report::Cases cases;
+  bool &ok = cases.ok;
 
   // ---- path_hierarchy.h header branches ----
+  cases.start("empty_parts");
   {
     bool threw = false;
     try {
@@ -79,6 +82,7 @@ int main() {
   }
 
   // ---- entry_fault_error.cc utilities ----
+  cases.start("message");
   {
     EntryFault fault;
     fault.message = "fault message";
@@ -87,6 +91,7 @@ int main() {
     ok = expect(std::string(direct.what()) == "fault message", "Expected EntryFaultError::what() to use fault message") && ok;
   }
 
+  cases.start("empty_detail");
   {
     EntryFault fault;
     fault.message = "fault message";
@@ -97,6 +102,7 @@ int main() {
   }
 
   // ---- multi_volume_manager.cc early-return guard ----
+  cases.start("empty_group");
   {
     MultiVolumeManager manager;
     PathHierarchy empty_entry;
@@ -106,6 +112,7 @@ int main() {
     ok = expect(!manager.pop_multi_volume_group(PathHierarchy{}, out), "Expected no group after marking empty entry_path") && ok;
   }
 
+  cases.start("already_split");
   {
     // Exercise early-return: pathhierarchy_is_multivolume(entry_path) == true
     MultiVolumeManager manager;
@@ -117,6 +124,7 @@ int main() {
     ok = expect(!manager.pop_multi_volume_group(PathHierarchy{}, out), "Expected no group after marking a multi-volume entry_path") && ok;
   }
 
+  cases.start("duplicate_mark");
   {
     // Exercise exists=true path by marking the same entry twice.
     MultiVolumeManager manager;
@@ -135,12 +143,14 @@ int main() {
   }
 
   // ---- path_hierarchy.cc compare_entries multi-volume ordering ----
+  cases.start("ordering");
   {
     PathEntry natural = PathEntry::multi_volume({ "a.part001" }, PathEntry::Parts::Ordering::Natural);
     PathEntry given = PathEntry::multi_volume({ "a.part001" }, PathEntry::Parts::Ordering::Given);
     ok = expect(compare_entries(natural, given) != 0, "Expected compare_entries() to detect ordering difference") && ok;
   }
 
+  cases.start("internal_message");
   {
     EntryFault fault;
     fault.message = "fault message";
@@ -149,12 +159,14 @@ int main() {
     ok = expect(std::string(internal.what()) == "internal message", "Expected internal message to override fault message") && ok;
   }
 
+  cases.start("make_error");
   {
     EntryFaultError err = make_entry_fault_error("hello", PathHierarchy{}, ENOENT);
     const std::string msg = err.what();
     ok = expect(msg.find("hello") != std::string::npos, "Expected make_entry_fault_error to preserve message") && ok;
   }
 
+  cases.start("errno");
   {
     ok = expect(format_errno_error("prefix", 0) == "prefix", "Expected format_errno_error(prefix,0) == prefix") && ok;
 
@@ -163,6 +175,7 @@ int main() {
     ok = expect(msg.find("posix errno=") != std::string::npos, "Expected format_errno_error to include errno detail") && ok;
   }
 
+  cases.start("path_errno");
   {
     ok = expect(format_path_errno_error("open", "", 0) == "open", "Expected empty path + err=0 to return action only") && ok;
 
@@ -171,12 +184,14 @@ int main() {
     ok = expect(msg.find("posix errno=") != std::string::npos, "Expected format_path_errno_error to include errno detail") && ok;
   }
 
+  cases.start("prefer_detail");
   {
     ok = expect(prefer_error_detail("", "fallback") == "fallback", "Expected prefer_error_detail to use fallback when empty") && ok;
     ok = expect(prefer_error_detail("detail", "fallback") == "detail", "Expected prefer_error_detail to use detail when non-empty") && ok;
   }
 
   // ---- archive_stack_orchestrator.cc error/empty paths ----
+  cases.start("initial");
   {
     ArchiveStackOrchestrator orch;
     ok = expect(orch.depth() == 0, "Expected fresh ArchiveStackOrchestrator depth() == 0") && ok;
@@ -190,6 +205,7 @@ int main() {
   }
 
   // Exercise ArchiveStackOrchestrator::current_entryname() with a live archive.
+  cases.start("current_entry");
   {
     ArchiveStackOrchestrator orch;
     const std::filesystem::path archive_path = std::filesystem::path("test_data") / "deeply_nested.tar.gz";
@@ -204,6 +220,7 @@ int main() {
   }
 
   // ---- entry.cc ensure_orchestrator reset path (traverser-managed depth-0 orchestrator) ----
+  cases.start("reset_orchestrator");
   {
     TempDir temp;
     const auto file_path = temp.path / "file.txt";
@@ -232,6 +249,7 @@ int main() {
   }
 
   // ---- Entry copy-assignment (Entry::operator=) ----
+  cases.start("copy_assignment");
   {
     PathHierarchy h1;
     h1.emplace_back(PathEntry::single("alpha"));
@@ -245,7 +263,7 @@ int main() {
     ok = expect(a.name() == b.name(), "Expected Entry copy assignment to copy name") && ok;
   }
 
-  if (!ok) {
+  if (!cases.finish()) {
     return 1;
   }
 

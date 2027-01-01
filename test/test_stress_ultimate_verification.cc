@@ -18,6 +18,7 @@
 
 #include "archive_r/path_hierarchy_utils.h"
 #include "archive_r/traverser.h"
+#include "test_report.h"
 #include <algorithm>
 #include <iostream>
 #include <map>
@@ -37,6 +38,7 @@ struct TestResult {
 std::vector<TestResult> test_results;
 
 void log_test(const std::string &name, bool passed, const std::string &message = "") {
+  test_report::record(name, passed);
   test_results.push_back({ name, passed, message });
   if (passed) {
     std::cout << "  ✓ " << name << std::endl;
@@ -320,18 +322,11 @@ int main(int argc, char **argv) {
         // Extract readable path for error message
         size_t pos = group_path.find(base_name);
         std::string context = (pos != std::string::npos && pos > 50) ? "..." + group_path.substr(pos - 20) : group_path;
-        log_test("Multipart: " + base_name + " at " + context + " (" + std::to_string(expected_parts) + " parts)", false,
-                 "Expected " + std::to_string(expected_parts) + " parts, got " + std::to_string(actual_parts));
+        std::cerr << "Multipart: " << base_name << " at " << context << " expected " << expected_parts << " parts, got " << actual_parts << std::endl;
       }
     }
 
-    if (all_correct && !matching_groups.empty()) {
-      std::string label = "Multipart: " + base_name + " (" + std::to_string(expected_parts) + " parts)";
-      if (matching_groups.size() > 1) {
-        label += " [" + std::to_string(matching_groups.size()) + " groups]";
-      }
-      log_test(label, true, "");
-    }
+    log_test("Multipart: " + base_name, all_correct && !matching_groups.empty(), "Unexpected part count");
   }
   std::cout << std::endl;
 

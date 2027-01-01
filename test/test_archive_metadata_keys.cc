@@ -3,6 +3,7 @@
 
 #include "archive_stack_cursor.h"
 #include "system_file_stream.h"
+#include "test_report.h"
 
 #include <iostream>
 #include <string>
@@ -71,6 +72,8 @@ int main(int argc, char *argv[]) {
       void open_archive() override {}
     } dummy;
 
+    test_report::Cases cases;
+    cases.start("uninitialized");
     try {
       (void)dummy.skip_to_next_header();
       std::cerr << "Expected exception for skip_to_next_header on uninitialized Archive" << std::endl;
@@ -87,6 +90,7 @@ int main(int argc, char *argv[]) {
       return 1;
     }
 
+    cases.start("current");
     // skip_to_entry short-circuit path (already at the requested entry and content ready).
     const std::string first_entry = archive.current_entryname;
     if (!expect(!first_entry.empty(), "first entry name should not be empty")) {
@@ -96,6 +100,7 @@ int main(int argc, char *argv[]) {
       return 1;
     }
 
+    cases.start("eof");
     // Drive the archive to EOF to exercise EOF handling branches.
     if (!expect(archive.skip_to_eof(), "skip_to_eof failed")) {
       return 1;
@@ -113,23 +118,27 @@ int main(int argc, char *argv[]) {
       return 1;
     }
 
+    cases.start("rewind");
     // EOF -> rewind path inside skip_to_entry.
     if (!expect(archive.skip_to_entry(first_entry), "skip_to_entry should rewind and find entry after EOF")) {
       return 1;
     }
 
+    cases.start("empty_keys");
     // Ensure empty allowed_keys yields empty metadata.
     const auto empty_metadata = archive.current_entry_metadata({});
     if (!expect(empty_metadata.empty(), "empty allowed_keys should return empty metadata")) {
       return 1;
     }
 
+    cases.start("all_keys");
     // Exercise a wide set of metadata branches (even if many values are absent in the entry).
     const auto metadata = archive.current_entry_metadata(all_metadata_keys());
     if (!expect(metadata.find("pathname") != metadata.end(), "metadata should include pathname when requested")) {
       return 1;
     }
 
+    cases.finish();
   } catch (const std::exception &ex) {
     std::cerr << "Archive metadata key coverage test failed: " << ex.what() << std::endl;
     return 1;

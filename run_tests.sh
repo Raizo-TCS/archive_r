@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025 archive_r Team
 # archive_r Test Runner Script
-# Usage: ./run_tests.sh [--perf-archive <path>]
+# Usage: ./run_tests.sh [--all] [--perf-archive <path>]
 
 echo "DEBUG: run_tests.sh started"
 
@@ -59,6 +59,7 @@ if [ -z "$EXECUTABLE" ]; then
 fi
 echo "Using test executable: $EXECUTABLE"
 TIMEOUT=20
+ALL_TESTS=0
 WRAPPER_TIMEOUT_DEFAULT=600
 WRAPPER_TIMEOUT="${RUN_TESTS_WRAPPER_TIMEOUT:-$WRAPPER_TIMEOUT_DEFAULT}"
 ORIGINAL_ARGS=("$@")
@@ -69,7 +70,6 @@ PERF_ARCHIVE_PATH="$TEST_DATA_DIR/test_perf.zip"
 # Color codes
 RED='\033[0;31m'
 GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 CYAN='\033[0;36m'
 NC='\033[0m'
@@ -77,8 +77,9 @@ NC='\033[0m'
 # === Argument Parsing ===
 print_usage() {
     cat <<USAGE
-Usage: ./run_tests.sh [--perf-archive <path>]
+Usage: ./run_tests.sh [--all] [--perf-archive <path>]
 Options:
+  --all                  Run core, Ruby and Python tests and report all test items.
   --perf-archive <path>  Use the specified archive for performance_compare test.
                          Relative paths are resolved against the repository root.
   --wrapper-timeout <s>  Override global timeout (seconds). Use 0 to disable.
@@ -87,6 +88,7 @@ USAGE
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --all) ALL_TESTS=1 ;;
         --perf-archive)
             shift
             if [[ -z "$1" ]]; then
@@ -137,7 +139,7 @@ if [[ -z "$RUN_TESTS_TIMEOUT_ACTIVE" ]] && [[ "$WRAPPER_TIMEOUT" -gt 0 ]]; then
     if [ -n "$TIMEOUT_CMD_GLOBAL" ]; then
         export RUN_TESTS_TIMEOUT_ACTIVE=1
         export RUN_TESTS_WRAPPER_TIMEOUT="$WRAPPER_TIMEOUT"
-        exec "$TIMEOUT_CMD_GLOBAL" "$WRAPPER_TIMEOUT" "$0" "${ORIGINAL_ARGS[@]}"
+        exec "$TIMEOUT_CMD_GLOBAL" "$WRAPPER_TIMEOUT" "$ROOT_DIR/run_tests.sh" "${ORIGINAL_ARGS[@]}"
     else
         echo "Warning: 'timeout' command not found; continuing without global timeout" >&2
     fi
@@ -145,10 +147,31 @@ fi
 
 export RUN_TESTS_TIMEOUT_ACTIVE=1
 
+LOG_DIR="$BUILD_DIR/logs"
+mkdir -p "$LOG_DIR"
+CORE_LOG="$LOG_DIR/core-items.log"
+: > "$CORE_LOG"
+groups=(core)
+report_options=(--partial)
+if [ "$ALL_TESTS" -eq 1 ]; then
+    groups+=(ruby python)
+    report_options=()
+    : > "$LOG_DIR/ruby-items.log"
+    : > "$LOG_DIR/python-items.log"
+    : > "$LOG_DIR/test-items.csv"
+else
+    : > "$LOG_DIR/core-items.csv"
+fi
+PYTHON=python3
+if ! command -v python3 >/dev/null 2>&1; then
+    PYTHON=python
+fi
+
 # === Test Counters ===
 TESTS_RUN=0
 TESTS_PASSED=0
 TESTS_FAILED=0
+TESTS_MISSING=0
 
 # === Utility Functions ===
 
@@ -164,6 +187,14 @@ run_with_timeout_cmd() {
     fi
 }
 
+run_core_suite() {
+    local suite="$1" status=0
+    shift
+    ARCHIVE_R_CASE_LOG=build/logs/core-items.log ARCHIVE_R_CASE_SUITE="$suite" run_with_timeout_cmd "$@" || status=$?
+    printf 'exit\t%s\t%s\n' "$suite" "$status" >> "$CORE_LOG"
+    return "$status"
+}
+
 log_info() {
     echo -e "${BLUE}▶${NC} $1"
 }
@@ -176,10 +207,6 @@ log_error() {
     echo -e "${RED}✗${NC} $1"
 }
 
-log_warning() {
-    echo -e "${YELLOW}⚠${NC} $1"
-}
-
 log_test_header() {
     echo ""
     echo -e "${CYAN}========================================${NC}"
@@ -190,12 +217,18 @@ log_test_header() {
 # === Test Function ===
 run_test() {
     local test_file="$1"
-    local test_name="$(basename "$test_file" .tar.gz)"
-    
-    TESTS_RUN=$((TESTS_RUN + 1))
-    
+    local test_name
+    test_name=$(basename "$test_file" .tar.gz)
+
     log_test_header "$test_name"
-    
+
+    if [ ! -f "$EXECUTABLE" ]; then
+        log_error "Test NOT RUN: missing $EXECUTABLE"
+        TESTS_MISSING=$((TESTS_MISSING + 1))
+        return 1
+    fi
+    TESTS_RUN=$((TESTS_RUN + 1))
+
     if [ ! -f "$test_file" ]; then
         log_error "Test file not found: $test_file"
         TESTS_FAILED=$((TESTS_FAILED + 1))
@@ -205,11 +238,13 @@ run_test() {
     log_info "Running: $EXECUTABLE \"$test_file\""
     
     if run_with_timeout_cmd "$TIMEOUT" "$EXECUTABLE" "$test_file"; then
+        printf 'passed\tsample\t%s\n' "$(basename "$test_file")" >> "$CORE_LOG"
         log_success "Test PASSED: $test_name"
         TESTS_PASSED=$((TESTS_PASSED + 1))
         return 0
     else
         local exit_code=$?
+        printf 'failed\tsample\t%s\n' "$(basename "$test_file")" >> "$CORE_LOG"
         if [ $exit_code -eq 124 ]; then
             log_error "Test TIMEOUT: $test_name (exceeded ${TIMEOUT}s)"
         else
@@ -220,19 +255,12 @@ run_test() {
     fi
 }
 
-# === Verification ===
-if [ ! -f "$EXECUTABLE" ]; then
-    log_error "Executable not found: $EXECUTABLE"
-    log_info "Please run ./build.sh first"
-    exit 1
-fi
-
+# === Main Test Execution ===
 if [ ! -d "$TEST_DATA_DIR" ]; then
     log_error "Test data directory not found: $TEST_DATA_DIR"
+    "$PYTHON" test/report_items.py "${report_options[@]}" "${groups[@]}" || true
     exit 1
 fi
-
-# === Main Test Execution ===
 log_info "archive_r Test Runner Starting..."
 log_info "Executable: $EXECUTABLE"
 log_info "Test Data:  $TEST_DATA_DIR"
@@ -245,776 +273,81 @@ run_test "$TEST_DATA_DIR/deeply_nested.tar.gz" || true
 run_test "$TEST_DATA_DIR/deeply_nested_multi_volume.tar.gz" || true
 run_test "$TEST_DATA_DIR/stress_test_ultimate.tar.gz" || true
 
-log_info "Running iterator and descent regression tests..."
-TEST_EXE=$(find_executable "test_simple_count")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "simple_count"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/deeply_nested.tar.gz"; then
-        log_success "Test PASSED: simple_count"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: simple_count"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
+# A missing executable is a configuration error, not a successful test.
+run_suite() {
+    local target="$1" duration="$2" name="${1#test_}" exe
+    shift 2
+    case "$target" in
+        test_directory_container) name=directory_container_basic ;;
+        test_directory_navigation) name=directory_navigation_state ;;
+    esac
+    log_test_header "$name"
+    exe=$(find_executable "$target")
+    if [ -z "$exe" ]; then
+        log_error "Test NOT RUN: missing $target"
+        TESTS_MISSING=$((TESTS_MISSING + 1))
+        return
     fi
-    echo ""
-else
-    log_warning "test_simple_count executable not found - skipping"
-fi
 
-TEST_EXE=$(find_executable "test_iterator")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "iterator"
     TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/deeply_nested.tar.gz"; then
-        log_success "Test PASSED: iterator"
+    if run_core_suite "$target" "$duration" "$exe" "$@"; then
+        log_success "Test PASSED: $name"
         TESTS_PASSED=$((TESTS_PASSED + 1))
     else
-        log_error "Test FAILED: iterator"
+        log_error "Test FAILED: $name (exit code: $?)"
         TESTS_FAILED=$((TESTS_FAILED + 1))
     fi
-    echo ""
-else
-    log_warning "test_iterator executable not found - skipping"
-fi
+}
 
-TEST_EXE=$(find_executable "test_descent")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "descent"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/deeply_nested.tar.gz"; then
-        log_success "Test PASSED: descent"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: descent"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-else
-    log_warning "test_descent executable not found - skipping"
-fi
-
-TEST_EXE=$(find_executable "test_skip_descent")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "skip_descent"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/deeply_nested.tar.gz"; then
-        log_success "Test PASSED: skip_descent"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: skip_descent"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-else
-    log_warning "test_skip_descent executable not found - skipping"
-fi
-
-TEST_EXE=$(find_executable "test_entry_read")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "entry_read"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: entry_read"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: entry_read"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-TEST_EXE=$(find_executable "test_nested_root_acceptance")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "nested_root_acceptance"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/deeply_nested.tar.gz"; then
-        log_success "Test PASSED: nested_root_acceptance"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: nested_root_acceptance"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-# Error handling Step0 regression tests
-log_info "Running Error Handling Step0 tests..."
-TEST_EXE=$(find_executable "test_error_handling_step0")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "error_handling_step0"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: error_handling_step0"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: error_handling_step0"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running RootStreamFactory tests..."
-TEST_EXE=$(find_executable "test_custom_root_stream")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "custom_root_stream"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: custom_root_stream"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: custom_root_stream"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Traverser thread-safety regression..."
-TEST_EXE=$(find_executable "test_threaded_traverser")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "threaded_traverser"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: threaded_traverser"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: threaded_traverser"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-# Multi-volume functionality test
-log_info "Running Multi-Volume functionality test..."
-TEST_EXE=$(find_executable "test_multi_volume_functionality")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "multi_volume_functionality"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/multi_volume_test.tar.gz"; then
-        log_success "Test PASSED: multi_volume_functionality"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_warning "Test FAILED: multi_volume_functionality (EXPECTED - not yet implemented)"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Multi-Volume ordering verification..."
-TEST_EXE=$(find_executable "test_multi_volume_ordering")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "multi_volume_ordering"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: multi_volume_ordering"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: multi_volume_ordering"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Multi-Volume traversal regression..."
-TEST_EXE=$(find_executable "test_multi_volume_traversal_regression")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "multi_volume_traversal_regression"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: multi_volume_traversal_regression"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: multi_volume_traversal_regression"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Multi-Volume entry persistence test..."
-TEST_EXE=$(find_executable "test_multi_volume_entry_persistence")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "multi_volume_entry_persistence"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: multi_volume_entry_persistence"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: multi_volume_entry_persistence"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Root File multi-volume activation test..."
-TEST_EXE=$(find_executable "test_root_file_multi_volume")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "root_file_multi_volume"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: root_file_multi_volume"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: root_file_multi_volume"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running additional multi-volume regression tests..."
-TEST_EXE=$(find_executable "test_multi_volume_input")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "multi_volume_input"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/test_input.tar.gz.part00"; then
-        log_success "Test PASSED: multi_volume_input"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: multi_volume_input"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-TEST_EXE=$(find_executable "test_multi_volume_iterator")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "multi_volume_iterator"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/multi_volume_test.tar.gz"; then
-        log_success "Test PASSED: multi_volume_iterator"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: multi_volume_iterator"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-TEST_EXE=$(find_executable "test_multi_volume_debug")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "multi_volume_debug"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/test_input.tar.gz.part00"; then
-        log_success "Test PASSED: multi_volume_debug"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: multi_volume_debug"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-TEST_EXE=$(find_executable "test_multi_volume_retry")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "multi_volume_retry"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: multi_volume_retry"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: multi_volume_retry"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running ArchiveStackOrchestrator read verification..."
-TEST_EXE=$(find_executable "test_data_source_reader_read")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "data_source_reader_read"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: data_source_reader_read"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: data_source_reader_read"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-# Stress test ultimate verification
-log_info "Running Stress Test Ultimate verification..."
-TEST_EXE=$(find_executable "test_stress_ultimate_verification")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "stress_ultimate_verification"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd 60 "$TEST_EXE" "$TEST_DATA_DIR/stress_test_ultimate.tar.gz"; then
-        log_success "Test PASSED: stress_ultimate_verification"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: stress_ultimate_verification"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-# Stress test multi-volume source
-log_info "Running Stress Test Multi-Volume Source verification..."
-TEST_EXE=$(find_executable "test_stress_multi_volume_source")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "stress_multi_volume_source"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd 60 "$TEST_EXE" "$TEST_DATA_DIR/stress_test_ultimate.tar.gz.part001"; then
-        log_success "Test PASSED: stress_multi_volume_source"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: stress_multi_volume_source"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Stress Test Multi-Volume source (legacy traversal)..."
-TEST_EXE=$(find_executable "test_stress_multipart_source")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "stress_multipart_source"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd 60 "$TEST_EXE" "$TEST_DATA_DIR/stress_test_ultimate.tar.gz.part001"; then
-        log_success "Test PASSED: stress_multipart_source"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: stress_multipart_source"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Stress Test Ultimate validation (legacy stack)..."
-TEST_EXE=$(find_executable "test_stress_ultimate_validation")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "stress_ultimate_validation"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd 60 "$TEST_EXE" "$TEST_DATA_DIR/stress_test_ultimate.tar.gz"; then
-        log_success "Test PASSED: stress_ultimate_validation"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: stress_ultimate_validation"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-# Metadata option verification
-log_info "Running metadata option verification..."
-TEST_EXE=$(find_executable "test_metadata_options")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "metadata_options"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" \
-        "$TEST_DATA_DIR/deeply_nested.tar.gz" \
-        "$TEST_DATA_DIR/no_uid.zip"; then
-        log_success "Test PASSED: metadata_options"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: metadata_options"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running filesystem metadata verification..."
-TEST_EXE=$(find_executable "test_metadata_filesystem")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "metadata_filesystem"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" \
-        "$TEST_DATA_DIR/directory_test"; then
-        log_success "Test PASSED: metadata_filesystem"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: metadata_filesystem"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Traverser invalid-arg regression..."
-TEST_EXE=$(find_executable "test_traverser_invalid_args")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "traverser_invalid_args"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: traverser_invalid_args"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: traverser_invalid_args"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running path hierarchy utils regression..."
-TEST_EXE=$(find_executable "test_path_hierarchy_utils")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "path_hierarchy_utils"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: path_hierarchy_utils"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: path_hierarchy_utils"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running IDataStream default method verification..."
-TEST_EXE=$(find_executable "test_data_stream_defaults")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "data_stream_defaults"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: data_stream_defaults"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: data_stream_defaults"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running MultiVolumeStreamBase default seek/size regression..."
-TEST_EXE=$(find_executable "test_multi_volume_stream_base_defaults")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "multi_volume_stream_base_defaults"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: multi_volume_stream_base_defaults"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: multi_volume_stream_base_defaults"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running SystemFileStream IO regression..."
-TEST_EXE=$(find_executable "test_system_file_stream_io")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "system_file_stream_io"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: system_file_stream_io"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: system_file_stream_io"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running SimpleProfiler coverage regression..."
-TEST_EXE=$(find_executable "test_simple_profiler")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "simple_profiler"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: simple_profiler"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: simple_profiler"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running archive metadata key coverage regression..."
-TEST_EXE=$(find_executable "test_archive_metadata_keys")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "archive_metadata_keys"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/no_uid.zip"; then
-        log_success "Test PASSED: archive_metadata_keys"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: archive_metadata_keys"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running archive type error path regression..."
-TEST_EXE=$(find_executable "test_archive_type_error_paths")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "archive_type_error_paths"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: archive_type_error_paths"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: archive_type_error_paths"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Archive current_entry_metadata regression..."
-TEST_EXE=$(find_executable "test_archive_current_entry_metadata")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "archive_current_entry_metadata"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: archive_current_entry_metadata"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: archive_current_entry_metadata"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Archive stack cursor regression..."
-TEST_EXE=$(find_executable "test_archive_stack_cursor")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "archive_stack_cursor"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: archive_stack_cursor"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: archive_stack_cursor"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Find and traverse example..."
-TEST_EXE=$(find_executable "test_find_and_traverse")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "find_and_traverse"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: find_and_traverse"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: find_and_traverse"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Entry Impl copy/fault regression..."
-TEST_EXE=$(find_executable "test_entry_impl_copy_and_faults")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "entry_impl_copy_and_faults"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: entry_impl_copy_and_faults"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: entry_impl_copy_and_faults"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running OOM operator new injection regression..."
-TEST_EXE=$(find_executable "test_oom_operator_new")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "oom_operator_new"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: oom_operator_new"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: oom_operator_new"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Traverser iterator semantics regression..."
-TEST_EXE=$(find_executable "test_traverser_iterator_semantics")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "traverser_iterator_semantics"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: traverser_iterator_semantics"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: traverser_iterator_semantics"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Traverser pending multi-volume fault regression..."
-TEST_EXE=$(find_executable "test_traverser_pending_multi_volume_fault")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "traverser_pending_multi_volume_fault"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: traverser_pending_multi_volume_fault"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: traverser_pending_multi_volume_fault"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Orchestrator multi-volume skip_to_eof coverage..."
-TEST_EXE=$(find_executable "test_orchestrator_multivolume_skip_to_eof")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "orchestrator_multivolume_skip_to_eof"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: orchestrator_multivolume_skip_to_eof"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: orchestrator_multivolume_skip_to_eof"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Traverser unsupported format regression..."
-TEST_EXE=$(find_executable "test_traverser_unsupported_format")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "traverser_unsupported_format"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: traverser_unsupported_format"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: traverser_unsupported_format"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Traverser format samples regression..."
-TEST_EXE=$(find_executable "test_traverser_format_samples")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "traverser_format_samples"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: traverser_format_samples"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: traverser_format_samples"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running ArchiveEntry metadata branches regression..."
-TEST_EXE=$(find_executable "test_archive_entry_metadata_branches")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "archive_entry_metadata_branches"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: archive_entry_metadata_branches"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: archive_entry_metadata_branches"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running SystemFileStream metadata regression..."
-TEST_EXE=$(find_executable "test_system_file_stream_metadata")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "system_file_stream_metadata"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: system_file_stream_metadata"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: system_file_stream_metadata"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Entry fault-path regression..."
-TEST_EXE=$(find_executable "test_entry_fault_paths")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "entry_fault_paths"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: entry_fault_paths"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: entry_fault_paths"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running Entry name/copy regression..."
-TEST_EXE=$(find_executable "test_entry_name_and_copy")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "entry_name_and_copy"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: entry_name_and_copy"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: entry_name_and_copy"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-log_info "Running error utilities / orchestrator path regression..."
-TEST_EXE=$(find_executable "test_error_utilities_and_orchestrator_paths")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "error_utilities_and_orchestrator_paths"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE"; then
-        log_success "Test PASSED: error_utilities_and_orchestrator_paths"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: error_utilities_and_orchestrator_paths"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-    echo ""
-fi
-
-# Phase 2 Tests (Directory support)
-log_info "Running Phase 2 tests (Directory support)..."
-TEST_EXE=$(find_executable "test_directory_container")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "directory_container_basic"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/directory_test"; then
-        log_success "Test PASSED: directory_container_basic"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: directory_container_basic"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-fi
-
-TEST_EXE=$(find_executable "test_directory_navigation")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "directory_navigation_state"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$TEST_DATA_DIR/directory_test"; then
-        log_success "Test PASSED: directory_navigation_state"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: directory_navigation_state"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-fi
-
-TEST_EXE=$(find_executable "test_multi_root_traversal")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "multi_root_traversal"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" \
-        "$TEST_DATA_DIR/deeply_nested.tar.gz" \
-        "$TEST_DATA_DIR/directory_test"; then
-        log_success "Test PASSED: multi_root_traversal"
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-    else
-        log_error "Test FAILED: multi_root_traversal"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-    fi
-fi
+run_suite test_simple_count "$TIMEOUT" "$TEST_DATA_DIR/deeply_nested.tar.gz"
+run_suite test_iterator "$TIMEOUT" "$TEST_DATA_DIR/deeply_nested.tar.gz"
+run_suite test_descent "$TIMEOUT" "$TEST_DATA_DIR/deeply_nested.tar.gz"
+run_suite test_skip_descent "$TIMEOUT" "$TEST_DATA_DIR/deeply_nested.tar.gz"
+run_suite test_entry_read "$TIMEOUT"
+run_suite test_nested_root_acceptance "$TIMEOUT" "$TEST_DATA_DIR/deeply_nested.tar.gz"
+run_suite test_error_handling_step0 "$TIMEOUT"
+run_suite test_custom_root_stream "$TIMEOUT"
+run_suite test_threaded_traverser "$TIMEOUT"
+run_suite test_multi_volume_functionality "$TIMEOUT" "$TEST_DATA_DIR/multi_volume_test.tar.gz"
+run_suite test_multi_volume_ordering "$TIMEOUT"
+run_suite test_multi_volume_traversal_regression "$TIMEOUT"
+run_suite test_multi_volume_entry_persistence "$TIMEOUT"
+run_suite test_root_file_multi_volume "$TIMEOUT"
+run_suite test_multi_volume_input "$TIMEOUT" "$TEST_DATA_DIR/test_input.tar.gz.part00"
+run_suite test_multi_volume_iterator "$TIMEOUT" "$TEST_DATA_DIR/multi_volume_test.tar.gz"
+run_suite test_multi_volume_debug "$TIMEOUT" "$TEST_DATA_DIR/test_input.tar.gz.part00"
+run_suite test_multi_volume_retry "$TIMEOUT"
+run_suite test_data_source_reader_read "$TIMEOUT"
+run_suite test_stress_ultimate_verification 60 "$TEST_DATA_DIR/stress_test_ultimate.tar.gz"
+run_suite test_stress_multi_volume_source 60 "$TEST_DATA_DIR/stress_test_ultimate.tar.gz.part001"
+run_suite test_metadata_options "$TIMEOUT" "$TEST_DATA_DIR/deeply_nested.tar.gz" "$TEST_DATA_DIR/no_uid.zip"
+run_suite test_metadata_filesystem "$TIMEOUT" "$TEST_DATA_DIR/directory_test"
+run_suite test_traverser_invalid_args "$TIMEOUT"
+run_suite test_path_hierarchy_utils "$TIMEOUT"
+run_suite test_data_stream_defaults "$TIMEOUT"
+run_suite test_multi_volume_stream_base_defaults "$TIMEOUT"
+run_suite test_system_file_stream_io "$TIMEOUT"
+run_suite test_simple_profiler "$TIMEOUT"
+run_suite test_archive_metadata_keys "$TIMEOUT" "$TEST_DATA_DIR/no_uid.zip"
+run_suite test_archive_type_error_paths "$TIMEOUT"
+run_suite test_archive_current_entry_metadata "$TIMEOUT"
+run_suite test_archive_stack_cursor "$TIMEOUT"
+run_suite test_find_and_traverse "$TIMEOUT"
+run_suite test_entry_impl_copy_and_faults "$TIMEOUT"
+run_suite test_oom_operator_new "$TIMEOUT"
+run_suite test_traverser_iterator_semantics "$TIMEOUT"
+run_suite test_traverser_pending_multi_volume_fault "$TIMEOUT"
+run_suite test_orchestrator_multivolume_skip_to_eof "$TIMEOUT"
+run_suite test_traverser_unsupported_format "$TIMEOUT"
+run_suite test_traverser_format_samples "$TIMEOUT"
+run_suite test_archive_entry_metadata_branches "$TIMEOUT"
+run_suite test_system_file_stream_metadata "$TIMEOUT"
+run_suite test_entry_fault_paths "$TIMEOUT"
+run_suite test_entry_name_and_copy "$TIMEOUT"
+run_suite test_error_utilities_and_orchestrator_paths "$TIMEOUT"
+run_suite test_directory_container "$TIMEOUT" "$TEST_DATA_DIR/directory_test"
+run_suite test_directory_navigation "$TIMEOUT" "$TEST_DATA_DIR/directory_test"
+run_suite test_multi_root_traversal "$TIMEOUT" "$TEST_DATA_DIR/deeply_nested.tar.gz" "$TEST_DATA_DIR/directory_test"
 
 log_info "Running performance comparison archive: $PERF_ARCHIVE_PATH"
 TEST_EXE=$(find_executable "test_performance_compare")
@@ -1027,7 +360,7 @@ if [ -n "$TEST_EXE" ]; then
         echo ""
     else
         perf_tmp="$(mktemp)"
-        if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$PERF_ARCHIVE_PATH" | tee "$perf_tmp"; then
+        if run_core_suite test_performance_compare "$TIMEOUT" "$TEST_EXE" "$PERF_ARCHIVE_PATH" | tee "$perf_tmp"; then
             log_success "Test PASSED: performance_compare"
             TESTS_PASSED=$((TESTS_PASSED + 1))
             raw_avg=$(sed -n 's/.*libarchive (raw) avg: \([0-9.]*\) s/\1/p' "$perf_tmp" | tail -n 1)
@@ -1048,38 +381,28 @@ if [ -n "$TEST_EXE" ]; then
         rm -f "$perf_tmp"
     fi
     echo ""
+else
+    log_error "Test NOT RUN: missing test_performance_compare"
+    TESTS_MISSING=$((TESTS_MISSING + 1))
 fi
 
-TEST_EXE=$(find_executable "test_performance_no_descend")
-if [ -n "$TEST_EXE" ]; then
-    log_test_header "performance_no_descend"
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if [ ! -f "$PERF_ARCHIVE_PATH" ]; then
-        log_error "Performance archive not found: $PERF_ARCHIVE_PATH"
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-        echo ""
-    else
-        perf_node_tmp="$(mktemp)"
-        if run_with_timeout_cmd "$TIMEOUT" "$TEST_EXE" "$PERF_ARCHIVE_PATH" | tee "$perf_node_tmp"; then
-            log_success "Test PASSED: performance_no_descend"
-            TESTS_PASSED=$((TESTS_PASSED + 1))
-        else
-            log_error "Test FAILED: performance_no_descend"
-            TESTS_FAILED=$((TESTS_FAILED + 1))
-        fi
-        rm -f "$perf_node_tmp"
-    fi
-    echo ""
+# The default remains core-only. A full run uses freshly produced logs,
+# never a wheel or gem log left over from another invocation.
+report_status=0
+"$PYTHON" -B test/test_report_items.py || report_status=1
+if [ "$ALL_TESTS" -eq 1 ]; then
+    ./bindings/ruby/run_binding_tests.sh || report_status=1
+    ./bindings/python/run_binding_tests.sh || report_status=1
 fi
-
-# === Binding Tests ===
-log_info "Binding tests moved to bindings/ruby/run_binding_tests.sh and bindings/python/run_binding_tests.sh"
+"$PYTHON" test/report_items.py "${report_options[@]}" "${groups[@]}" || report_status=1
 
 # === Summary ===
 echo ""
 echo -e "${CYAN}========================================${NC}"
-echo -e "${CYAN}  TEST SUMMARY${NC}"
+echo -e "${CYAN}  CORE EXECUTION SUMMARY${NC}"
 echo -e "${CYAN}========================================${NC}"
+echo "Planned execution units: $((TESTS_RUN + TESTS_MISSING))"
+echo "Not run (missing executable): $TESTS_MISSING"
 echo -e "Total:  $TESTS_RUN"
 echo -e "${GREEN}Passed: $TESTS_PASSED${NC}"
 echo -e "${RED}Failed: $TESTS_FAILED${NC}"
@@ -1089,10 +412,10 @@ if [ -n "$PERF_RATIO" ]; then
     echo -e "Performance ratio (archive_r/libarchive): ${PERF_RATIO}x"
 fi
 
-if [ $TESTS_FAILED -eq 0 ]; then
+if [ "$report_status" -eq 0 ] && [ $TESTS_FAILED -eq 0 ] && [ $TESTS_MISSING -eq 0 ]; then
     log_success "All tests passed!"
     exit 0
 else
-    log_error "Some tests failed"
+    log_error "Some tests failed or did not run"
     exit 1
 fi
