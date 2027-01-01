@@ -8,6 +8,7 @@ import io
 import itertools
 import os
 import sys
+import sysconfig
 import tarfile
 import tempfile
 import unittest
@@ -52,6 +53,10 @@ def _configure_windows_runtime():
             entry = entry.strip()
             if entry:
                 candidate_dirs.append(Path(entry))
+
+    if not _use_local_source():
+        # setup.py installs the bundled core DLL under the wheel's data prefix.
+        candidate_dirs.insert(0, Path(sysconfig.get_path("data")) / ".libs")
 
     for directory in candidate_dirs:
         try:

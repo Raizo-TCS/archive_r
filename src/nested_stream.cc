@@ -256,7 +256,7 @@ std::shared_ptr<IDataStream> make_spool_stream(std::shared_ptr<IDataStream> sour
 
 std::shared_ptr<IDataStream> make_nested_stream(std::shared_ptr<IDataStream> source, std::shared_ptr<NestedReadBudget> budget) {
   if (budget->spool)
-    return make_spool_stream(std::move(source), std::move(budget), {});
+    return make_spool_stream(std::move(source), std::move(budget), SpoolFileOps());
   return std::make_shared<ReplayStream>(std::move(source), std::move(budget));
 }
 

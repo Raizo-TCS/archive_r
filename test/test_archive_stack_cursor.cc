@@ -632,7 +632,7 @@ void inject_spool_failure(SpoolFileOps &ops, const std::string &operation) {
   } else {
     ops.seek = operation == "initial seek" ? fail_spool_seek : [](FILE *file, int64_t target) {
       if (target != 7) {
-        return SpoolFileOps{}.seek(file, target);
+        return SpoolFileOps().seek(file, target);
       }
       return fail_spool_seek(file, target);
     };
