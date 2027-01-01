@@ -190,7 +190,7 @@ run_with_timeout_cmd() {
 run_core_suite() {
     local suite="$1" status=0
     shift
-    ARCHIVE_R_CASE_LOG=build/logs/core-items.log ARCHIVE_R_CASE_SUITE="$suite" run_with_timeout_cmd "$@" || status=$?
+    ARCHIVE_R_CASE_SUITE="$suite" run_with_timeout_cmd "$@" || status=$?
     printf 'exit\t%s\t%s\n' "$suite" "$status" >> "$CORE_LOG"
     return "$status"
 }

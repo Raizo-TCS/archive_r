@@ -10,10 +10,9 @@ namespace test_report {
 // The runner supplies the suite name and exit status. Flush each event so
 // a timeout or an early return cannot turn later cases into successes.
 inline void emit(const char *status, const std::string &name) {
-  const char *path = std::getenv("ARCHIVE_R_CASE_LOG");
   const char *suite = std::getenv("ARCHIVE_R_CASE_SUITE");
-  if (path && suite) {
-    std::ofstream(path, std::ios::app) << status << '\t' << suite << '\t' << name << '\n';
+  if (suite) {
+    std::ofstream("build/logs/core-items.log", std::ios::app) << status << '\t' << suite << '\t' << name << '\n';
   }
 }
 
