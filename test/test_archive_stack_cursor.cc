@@ -663,6 +663,91 @@ void test_spool() {
   test_spool_failures();
 }
 
+void test_replay_split_input() {
+  // The logical order is explicit and differs from lexicographic order.
+  const auto tar = build_tar_payload({ { "z", std::string(80, '.') + "AB" }, { "a", "CD" + std::string(16, '!') } });
+  auto path = make_single_path("outer.tar");
+  auto root = std::make_shared<MeasuredStream>(path, tar);
+  ArchiveOption options;
+  options.formats = { "tar" };
+  auto parent = std::make_shared<StreamArchive>(root, options);
+  append_multi_volume(path, { "z", "a" }, PathEntry::Parts::Ordering::Given);
+  auto parts = std::make_shared<EntryPayloadStream>(parent, path);
+  auto budget = std::make_shared<NestedReadBudget>("replay", 184, 0);
+  auto input = make_nested_stream(parts, budget);
+  char bytes[4];
+  require_test(input->seek(0, SEEK_END) == 100 && input->at_end(), "wrong combined length");
+  require_test(input->read(bytes, 4) == 0 && budget->remaining.load() == 84, "unexpected read at EOF");
+  require_test(input->seek(20, SEEK_SET) == 20 && input->seek(80, SEEK_SET) == 80, "failed to select replay position");
+  require_test(input->read(bytes, 0) == 0 && input->tell() == 80, "empty read changed position");
+  require_test(root->restarts == 0 && parts->tell() == 100 && budget->remaining.load() == 84, "intermediate seek triggered replay");
+  require_test(input->read(bytes, 4) == 4 && std::string(bytes, 4) == "ABCD", "incorrect replay across parts");
+  require_test(root->restarts == 1 && parts->tell() == 84 && input->tell() == 84 && budget->remaining.load() == 0, "incorrect replay cost");
+  require_test(input->seek(0, SEEK_END) == 100 && input->read(bytes, 4) == 0 && parts->tell() == 84, "known end triggered another scan");
+}
+
+void test_replay_short_reads() {
+  class ShortInput : public MeasuredStream {
+  public:
+    using MeasuredStream::MeasuredStream;
+    size_t calls = 0;
+
+    ssize_t read(void *buffer, size_t size) override {
+      ++calls;
+      return MeasuredStream::read(buffer, std::min<size_t>(size, 3));
+    }
+  };
+
+  const std::vector<uint8_t> data{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+  auto source = std::make_shared<ShortInput>(make_single_path("short"), data);
+  auto budget = std::make_shared<NestedReadBudget>("replay", 20, 0);
+  auto input = make_nested_stream(source, budget);
+  uint8_t bytes[5];
+  require_test(input->seek(0, SEEK_END) == 10 && source->calls == 5, "short read mistaken for EOF");
+  require_test(input->seek(1, SEEK_SET) == 1 && input->read(bytes, 0) == 0 && source->calls == 5 && source->restarts == 0, "zero read touched source");
+  require_test(input->read(bytes, sizeof(bytes)) == 3 && std::equal(bytes, bytes + 3, data.begin() + 1), "wrong short read");
+  require_test(input->tell() == 4 && source->tell() == 4 && budget->remaining.load() == 6, "charged requested length instead of actual length");
+  require_test(input->seek(4, SEEK_CUR) == 8 && source->tell() == 4, "forward seek consumed data early");
+  require_test(input->read(bytes, sizeof(bytes)) == 2 && bytes[0] == 8 && bytes[1] == 9, "forward replay skipped the wrong bytes");
+  require_test(input->at_end() && source->restarts == 1 && budget->remaining.load() == 0, "short read replay accounting mismatch");
+  const auto calls = source->calls;
+  require_test(input->read(bytes, 1) == 0 && source->calls == calls, "known EOF touched source");
+}
+
+void test_replay_shortened_input() {
+  class ShortenedInput : public MeasuredStream {
+  public:
+    using MeasuredStream::MeasuredStream;
+
+    ssize_t read(void *buffer, size_t size) override {
+      if (restarts) {
+        size = std::min(size, static_cast<size_t>(3 - tell()));
+      }
+      return MeasuredStream::read(buffer, size);
+    }
+  };
+
+  const auto path = make_single_path("shortened");
+  // Hit premature EOF both on the requested read and while skipping to it.
+  for (int64_t target : { 3, 5 }) {
+    auto source = std::make_shared<ShortenedInput>(path, std::vector<uint8_t>(8, 42));
+    auto budget = std::make_shared<NestedReadBudget>("replay", 16, 0);
+    auto input = make_nested_stream(source, budget);
+    require_test(input->seek(0, SEEK_END) == 8 && input->seek(target, SEEK_SET) == target, "failed to set up shortened input");
+    try {
+      char byte;
+      input->read(&byte, 1);
+      throw std::runtime_error("premature EOF accepted during replay");
+    } catch (const EntryFaultError &error) {
+      const auto &fault = error.fault();
+      const auto context = "operation=read, position=" + std::to_string(target) + ", source_offset=3";
+      require_test(hierarchies_equal(fault.hierarchy, path) && fault.message.find("shortened during replay") != std::string::npos, "lost replay failure cause");
+      require_test(fault.message.find(context) != std::string::npos && input->tell() == target && !input->at_end(), "premature EOF changed logical position");
+      require_test(source->restarts == 1 && budget->remaining.load() == 5, "wrong cost for incomplete replay");
+    }
+  }
+}
+
 void test_nested_seek(const std::string &mode) {
   constexpr int64_t limit = 2000000;
   const int64_t cache = mode == "cache" ? 65536 : 0;
@@ -746,6 +831,9 @@ int main() {
     test_nested_input_fault();
     test_shared_nested_budget();
     test_spool();
+    test_replay_split_input();
+    test_replay_short_reads();
+    test_replay_shortened_input();
     for (const std::string mode : { "stream", "spool", "replay", "cache" }) {
       test_nested_traversal(mode);
       if (mode != "stream") {
