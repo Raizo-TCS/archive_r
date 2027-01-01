@@ -22,7 +22,6 @@ namespace archive_r {
 // Entry::Impl Implementation
 // ============================================================================
 
-// Unified constructor - receives metadata directly
 // Copy constructor - cached orchestrator is NOT copied (will be recreated on first read)
 Entry::Impl::Impl(const Impl &other)
     : _path_hierarchy(other._path_hierarchy)
@@ -34,7 +33,6 @@ Entry::Impl::Impl(const Impl &other)
     , _shares_traverser_orchestrator(false)
     , _archive_options(other._archive_options) {}
 
-// Copy assignment operator
 Entry::Impl::Impl(const PathHierarchy &hierarchy, std::shared_ptr<ArchiveStackOrchestrator> data_source_orchestrator, bool default_descent)
     : _path_hierarchy(hierarchy)
     , _size(0)

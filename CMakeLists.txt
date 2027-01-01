@@ -62,6 +62,7 @@ include_directories(
 set(LIBRARY_SOURCES
     src/archive_type.cc
     src/data_stream.cc
+    src/nested_stream.cc
     src/archive_stack_orchestrator.cc
     src/archive_stack_cursor.cc
     src/multi_volume_manager.cc

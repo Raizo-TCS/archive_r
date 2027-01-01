@@ -7,7 +7,6 @@
 #include "archive_r/multi_volume_stream_base.h"
 #include "archive_r/path_hierarchy_utils.h"
 #include "archive_r/traverser.h"
-#include "archive_stack_orchestrator.h"
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -32,14 +31,6 @@ namespace {
 const std::vector<std::string> &standard_formats() {
   static const std::vector<std::string> formats = { "7zip", "ar", "cab", "cpio", "empty", "iso9660", "lha", "rar", "tar", "warc", "xar", "zip" };
   return formats;
-}
-
-ArchiveOption to_archive_option(const TraverserOptions &options) {
-  ArchiveOption converted;
-  converted.passphrases = options.passphrases;
-  converted.formats = options.formats;
-  converted.metadata_keys.insert(options.metadata_keys.begin(), options.metadata_keys.end());
-  return converted;
 }
 
 py::object path_entry_to_python(const PathEntry &entry) {
@@ -396,7 +387,7 @@ void register_python_stream_factory(const py::object &callable) {
 // Entry wrapper with cached data and lazy payload recreation
 class PyEntry {
 public:
-  PyEntry(Entry &entry, const ArchiveOption &archive_options)
+  explicit PyEntry(Entry &entry)
       : path_(entry.path())
       , name_(entry.name())
       , size_(static_cast<int64_t>(entry.size()))
@@ -404,9 +395,7 @@ public:
       , is_file_(entry.is_file())
       , is_directory_(entry.is_directory())
       , path_hierarchy_py_(path_hierarchy_to_python(entry.path_hierarchy()))
-      , path_hierarchy_native_(entry.path_hierarchy())
-      , metadata_map_(entry.metadata())
-      , archive_options_(archive_options)
+      , detached_entry_(entry)
       , live_entry_(&entry)
       , descent_enabled_(entry.descent_enabled()) {}
 
@@ -500,51 +489,28 @@ public:
     return py::bytes(aggregate);
   }
 
-  void bind_live_entry(Entry *entry) { live_entry_ = entry; }
-
   void release_live_entry() { live_entry_ = nullptr; }
 
   std::string repr() const { return "<Entry path='" + path_ + "' size=" + std::to_string(size_) + " depth=" + std::to_string(depth_) + ">"; }
 
   py::dict metadata() const {
     py::dict result;
-    for (const auto &kv : metadata_map_) {
+    for (const auto &kv : detached_entry_.metadata()) {
       result[py::str(kv.first)] = convert_metadata_value(kv.second);
     }
     return result;
   }
 
   py::object metadata_value(const std::string &key) const {
-    const auto it = metadata_map_.find(key);
-    if (it == metadata_map_.end()) {
+    const auto it = detached_entry_.metadata().find(key);
+    if (it == detached_entry_.metadata().end()) {
       return py::none();
     }
     return convert_metadata_value(it->second);
   }
 
 private:
-  Entry &entry_for_read() {
-    if (live_entry_) {
-      return *live_entry_;
-    }
-    ensure_detached_entry();
-    if (!detached_entry_) {
-      throw py::value_error("entry payload is no longer available");
-    }
-    return *detached_entry_;
-  }
-
-  void ensure_detached_entry() {
-    if (detached_entry_) {
-      return;
-    }
-    detached_orchestrator_ = std::make_shared<ArchiveStackOrchestrator>(archive_options_);
-    if (!detached_orchestrator_->synchronize_to_hierarchy(path_hierarchy_native_)) {
-      detached_orchestrator_.reset();
-      throw py::value_error("Failed to reopen entry payload");
-    }
-    detached_entry_ = Entry::create(path_hierarchy_native_, detached_orchestrator_, descent_enabled_);
-  }
+  Entry &entry_for_read() { return live_entry_ ? *live_entry_ : detached_entry_; }
 
   // Cached data
   std::string path_;
@@ -554,13 +520,8 @@ private:
   bool is_file_;
   bool is_directory_;
   py::object path_hierarchy_py_;
-  PathHierarchy path_hierarchy_native_;
-  EntryMetadataMap metadata_map_;
-  ArchiveOption archive_options_;
-
+  Entry detached_entry_;
   Entry *live_entry_;
-  std::unique_ptr<Entry> detached_entry_;
-  std::shared_ptr<ArchiveStackOrchestrator> detached_orchestrator_;
   bool descent_enabled_;
 
   static py::object convert_metadata_value(const EntryMetadataValue &value) {
@@ -642,11 +603,16 @@ private:
 class PyTraverser {
 public:
   PyTraverser(py::object paths, std::optional<std::vector<std::string>> passphrases = std::nullopt, std::optional<std::vector<std::string>> formats = std::nullopt,
-              std::optional<std::vector<std::string>> metadata_keys = std::nullopt, std::optional<bool> descend_archives = std::nullopt)
-      : traverser_options_(build_options(passphrases, formats, metadata_keys, descend_archives))
-      , archive_options_snapshot_(to_archive_option(traverser_options_))
-      , traverser(python_normalize_paths(paths), traverser_options_)
+              std::optional<std::vector<std::string>> metadata_keys = std::nullopt, std::optional<bool> descend_archives = std::nullopt, const std::string &nested_read = "stream",
+              int64_t nested_read_limit = 0, int64_t nested_cache_bytes = 0)
+      : traverser(python_normalize_paths(paths), build_options(passphrases, formats, metadata_keys, descend_archives, nested_read, nested_read_limit, nested_cache_bytes))
       , it(traverser.end()) {}
+
+  ~PyTraverser() {
+    if (_last_entry) {
+      _last_entry->release_live_entry();
+    }
+  }
 
   // Iterator protocol
   PyTraverser &iter() {
@@ -673,8 +639,7 @@ public:
     Entry &entry = *it;
 
     // Create PyEntry wrapper with entry copy
-    auto py_entry = std::make_shared<PyEntry>(entry, archive_options_snapshot_);
-    py_entry->bind_live_entry(&entry);
+    auto py_entry = std::make_shared<PyEntry>(entry);
     _last_entry = py_entry;
 
     // Defer increment until next call so user callbacks execute first
@@ -701,7 +666,8 @@ public:
 
 private:
   static TraverserOptions build_options(const std::optional<std::vector<std::string>> &passphrases, const std::optional<std::vector<std::string>> &formats,
-                                        const std::optional<std::vector<std::string>> &metadata_keys, const std::optional<bool> &descend_archives) {
+                                        const std::optional<std::vector<std::string>> &metadata_keys, const std::optional<bool> &descend_archives, const std::string &nested_read,
+                                        int64_t nested_read_limit, int64_t nested_cache_bytes) {
     TraverserOptions options;
     if (passphrases) {
       options.passphrases = *passphrases;
@@ -717,11 +683,12 @@ private:
     if (descend_archives) {
       options.descend_archives = *descend_archives;
     }
+    options.nested_read = nested_read;
+    options.nested_read_limit = nested_read_limit;
+    options.nested_cache_bytes = nested_cache_bytes;
     return options;
   }
 
-  TraverserOptions traverser_options_;
-  ArchiveOption archive_options_snapshot_;
   Traverser traverser;
   Traverser::Iterator it;
   bool _iterator_initialized = false;
@@ -794,16 +761,21 @@ PYBIND11_MODULE(archive_r, m) {
 
   // Traverser class
   py::class_<PyTraverser>(m, "Traverser")
-      .def(py::init<py::object, std::optional<std::vector<std::string>>, std::optional<std::vector<std::string>>, std::optional<std::vector<std::string>>, std::optional<bool>>(), py::arg("paths"),
-           py::arg("passphrases") = py::none(), py::arg("formats") = py::none(), py::arg("metadata_keys") = py::none(), py::arg("descend_archives") = py::none(),
+      .def(py::init<py::object, std::optional<std::vector<std::string>>, std::optional<std::vector<std::string>>, std::optional<std::vector<std::string>>, std::optional<bool>, std::string, int64_t,
+                    int64_t>(),
+           py::arg("paths"), py::arg("passphrases") = py::none(), py::arg("formats") = py::none(), py::arg("metadata_keys") = py::none(), py::arg("descend_archives") = py::none(),
+           py::arg("nested_read") = "stream", py::arg("nested_read_limit") = 0, py::arg("nested_cache_bytes") = 0,
            "Create a traverser for the given archive paths with optional passphrases, format filters, metadata key selection, and default descent control")
       .def(py::init([](py::list path_hierarchy, std::optional<std::vector<std::string>> passphrases, std::optional<std::vector<std::string>> formats,
-                       std::optional<std::vector<std::string>> metadata_keys, std::optional<bool> descend_archives) {
+                       std::optional<std::vector<std::string>> metadata_keys, std::optional<bool> descend_archives, const std::string &nested_read, int64_t nested_read_limit,
+                       int64_t nested_cache_bytes) {
              py::list paths;
              paths.append(path_hierarchy);
-             return std::unique_ptr<PyTraverser>(new PyTraverser(paths, std::move(passphrases), std::move(formats), std::move(metadata_keys), descend_archives));
+             return std::unique_ptr<PyTraverser>(
+                 new PyTraverser(paths, std::move(passphrases), std::move(formats), std::move(metadata_keys), descend_archives, nested_read, nested_read_limit, nested_cache_bytes));
            }),
            py::arg("path_hierarchy"), py::arg("passphrases") = py::none(), py::arg("formats") = py::none(), py::arg("metadata_keys") = py::none(), py::arg("descend_archives") = py::none(),
+           py::arg("nested_read") = "stream", py::arg("nested_read_limit") = 0, py::arg("nested_cache_bytes") = 0,
            "Create a traverser for a single PathHierarchy (pass as a list describing the hierarchy).")
       .def("__iter__", &PyTraverser::iter, py::return_value_policy::reference_internal)
       .def("__next__", &PyTraverser::next)

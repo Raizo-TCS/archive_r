@@ -6,6 +6,7 @@
 #include "archive_r/entry_fault.h"
 #include "archive_r/path_hierarchy.h"
 #include "entry.h"
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,6 +18,9 @@ struct TraverserOptions {
   std::vector<std::string> formats;       ///< Specific archive formats to enable (empty = all)
   std::vector<std::string> metadata_keys; ///< Metadata keys to capture for entries
   bool descend_archives = true;           ///< Whether to descend into archives by default
+  std::string nested_read = "stream";     ///< stream, spool (temporary file), replay, or cache
+  int64_t nested_read_limit = 0;          ///< Cumulative source bytes per iteration, required for non-stream modes
+  int64_t nested_cache_bytes = 0;         ///< History bytes per open cached input
 };
 
 /**

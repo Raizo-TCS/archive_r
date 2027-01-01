@@ -5,7 +5,7 @@
 ## Overview
 
 Python bindings for archive_r, a libarchive-based library for processing many archive formats.
-It streams entry data directly from the source to recursively read nested archives without extracting to temporary files or loading large in-memory buffers.
+By default, it streams entry data directly from the source to recursively read nested archives without extracting to temporary files or loading large in-memory buffers.
 The bindings expose a Pythonic iterator API with context manager support.
 
 ---
@@ -468,14 +468,50 @@ cd archive_r
 
 #### Class: `Traverser`
 
-Constructor:
+##### Nested archive reads
+
+The default `stream` mode keeps nested reads sequential. Some formats, including
+some 7z archives, require seeking. Select one of the following modes to provide
+seeking when descending into a nested entry or a registered group of parts.
+
+| `nested_read` | How the child is opened |
+| --- | --- |
+| `spool` | Copy the entire child to a temporary file. This explicitly allows writing potentially sensitive data to local storage. The file is removed on close. |
+| `replay` | Rewind and read the source again as needed, without a temporary file. |
+| `cache` | Retain recent bytes in memory and replay older ranges. Set a positive `nested_cache_bytes` per open child. |
+
+Set a positive `nested_read_limit` in bytes for these three modes. The limit
+counts cumulative child input across one iteration, including skipped and
+replayed bytes, nested levels and reads of saved entries. A one-byte probe
+can check for EOF at the limit. Exceeding the limit reports a fault.
+Leave both limits at zero for `stream` and the cache limit at zero outside
+`cache`. These limits do not bound total decompression work or process memory.
+
+The mode applies to every attempted descent into a non-seekable child.
+Disable descent for known leaf files to avoid unnecessary work. Root streams
+keep their original capabilities. The setting does not add seek to entry reads.
+Saved entries use header positions and names to distinguish duplicates.
+Keep the input and header order unchanged and ensure the source can be reopened
+for detached reads and rewound for replay.
+
+```python
+with archive_r.Traverser("backup.tar", nested_read="replay", nested_read_limit=256 * 1024 * 1024) as archives:
+    for entry in archives:
+        print(entry.path)
+```
+
+##### Constructor
+
 ```python
 Traverser(
-    roots,                           # str or list of str/list (path hierarchy)
-    formats=None,                    # list of format names (default: all)
-    descend_archives=True,           # automatically expand archives
-    metadata_keys=None,              # list of metadata keys to capture
-    passphrases=None                 # list of passphrases for encrypted archives
+    paths,                           # str or list of str/list (path hierarchy)
+    passphrases=None,
+    formats=None,
+    metadata_keys=None,
+    descend_archives=True,
+    nested_read="stream",
+    nested_read_limit=0,
+    nested_cache_bytes=0
 )
 ```
 

@@ -440,6 +440,21 @@ static void populate_traverser_options(VALUE opts, TraverserOptions &options) {
     }
   }
 
+  VALUE mode = rb_hash_aref(opts, ID2SYM(rb_intern("nested_read")));
+  if (!NIL_P(mode)) {
+    if (SYMBOL_P(mode)) {
+      mode = rb_sym2str(mode);
+    }
+    options.nested_read = rb_string_to_cpp(StringValue(mode));
+  }
+  VALUE limit = rb_hash_aref(opts, ID2SYM(rb_intern("nested_read_limit")));
+  VALUE cache = rb_hash_aref(opts, ID2SYM(rb_intern("nested_cache_bytes")));
+  if (!NIL_P(limit)) {
+    options.nested_read_limit = NUM2LL(limit);
+  }
+  if (!NIL_P(cache)) {
+    options.nested_cache_bytes = NUM2LL(cache);
+  }
   VALUE descend_val = rb_hash_aref(opts, ID2SYM(id_descend_archives));
   if (!NIL_P(descend_val)) {
     options.descend_archives = RTEST(descend_val);
@@ -730,7 +745,7 @@ struct EntryWrapper {
 // Free function for EntryWrapper (wrapper only, Entry owned elsewhere)
 static void entry_free(void *ptr) { delete static_cast<EntryWrapper *>(ptr); }
 
-// Wrap Entry pointer in EntryWrapper (does not copy Entry)
+// Retain a detached copy for reads after the iterator advances.
 static VALUE entry_wrap(Entry &entry) {
   std::unique_ptr<Entry> copy(new Entry(entry));
   EntryWrapper *wrapper = new EntryWrapper(&entry, std::move(copy));
@@ -999,6 +1014,8 @@ static VALUE yield_entry(VALUE entry_obj) {
   return Qnil;
 }
 
+static VALUE yield_and_invalidate(VALUE entry) { return rb_ensure(yield_entry, entry, entry_invalidate, entry); }
+
 static VALUE traverser_each(VALUE self) {
   Traverser *traverser = traverser_unwrap(self);
 
@@ -1007,16 +1024,25 @@ static VALUE traverser_each(VALUE self) {
     return rb_funcall(self, rb_intern("to_enum"), 1, ID2SYM(rb_intern("each")));
   }
 
+  int state = 0;
   try {
-    for (auto it = traverser->begin(); it != traverser->end(); ++it) {
+    auto end = traverser->end();
+    for (auto it = traverser->begin(); it != end; ++it) {
       Entry &entry = *it;
       VALUE rb_entry = entry_wrap(entry);
-      rb_ensure(yield_entry, rb_entry, entry_invalidate, rb_entry);
+      rb_protect(yield_and_invalidate, rb_entry, &state);
+      if (state) {
+        break;
+      }
     }
   } catch (const std::exception &e) {
     rb_raise(rb_eRuntimeError, "Error during traversal: %s", e.what());
   }
 
+  // Resume Ruby control flow only after the C++ iterator has released its streams.
+  if (state) {
+    rb_jump_tag(state);
+  }
   return self;
 }
 

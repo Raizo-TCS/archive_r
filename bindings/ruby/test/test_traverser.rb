@@ -6,6 +6,8 @@ require 'stringio'
 require 'open3'
 require 'rbconfig'
 require 'archive_r'
+require 'rubygems/package'
+require 'tmpdir'
 
 class TestTraverser < Minitest::Test
   DEFAULT_FORMATS = (Archive_r::STANDARD_FORMATS + ['mtree']).freeze
@@ -48,6 +50,47 @@ class TestTraverser < Minitest::Test
   def teardown
     Archive_r.register_stream_factory(nil)
     Archive_r.on_fault(nil)
+  end
+
+  def test_saved_duplicate_entries
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'outer.tar')
+      File.open(path, 'wb') do |file|
+        Gem::Package::TarWriter.new(file) do |tar|
+          %w[AAAA BBBB].each do |body|
+            tar.add_file_simple('same', 0o644, body.bytesize) { |io| io.write(body) }
+          end
+        end
+      end
+      saved = []
+      Archive_r::Traverser.new(path, formats: ['tar']).each do |entry|
+        next if entry.depth.zero?
+
+        entry.set_descent(false)
+        saved << entry
+      end
+      assert_equal %w[AAAA BBBB], saved.map(&:read)
+    end
+  end
+
+  def test_nested_read_interruption
+    assert_raises(RuntimeError) { Archive_r::Traverser.new(@simple_archive, nested_read: :spool) }
+    options = {nested_read: :spool, nested_read_limit: 8 * 1024 * 1024, formats: ['tar']}
+    GC.start
+    before = Dir.children('/proc/self/fd').length if File.directory?('/proc/self/fd')
+    3.times do
+      result = Archive_r::Traverser.new(@simple_archive, options).each do |entry|
+        break :done if entry.depth >= 2
+      end
+      assert_equal :done, result
+      assert_raises(ArgumentError) do
+        Archive_r::Traverser.new(@simple_archive, options).each do |entry|
+          raise ArgumentError if entry.depth >= 2
+        end
+      end
+    end
+    GC.start
+    assert_operator Dir.children('/proc/self/fd').length, :<=, before if before
   end
 
   def normalized_options(opts = nil)

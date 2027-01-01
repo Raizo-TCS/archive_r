@@ -52,6 +52,10 @@ public:
 
 private:
   std::variant<std::string, Parts> _value;
+  // Reopen coordinates are deliberately excluded from public path comparison.
+  friend struct EntryPosition;
+  size_t _header_number = 0;
+  std::vector<size_t> _part_numbers;
 };
 
 using PathHierarchy = std::vector<PathEntry>;

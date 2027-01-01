@@ -2,7 +2,11 @@
 // Copyright (c) 2025 archive_r Team
 
 #include "archive_r/data_stream.h"
+#include "archive_r/traverser.h"
 #include "archive_stack_cursor.h"
+#include "entry_position.h"
+#include "nested_stream.h"
+#include <chrono>
 
 #include <algorithm>
 #include <archive.h>
@@ -377,10 +381,143 @@ std::vector<uint8_t> load_file_bytes(const std::string &path) {
   return bytes;
 }
 
+class MeasuredStream : public MemoryStream {
+public:
+  using MemoryStream::MemoryStream;
+  size_t restarts = 0;
+
+  bool can_seek() const override { return false; }
+  void rewind() override {
+    ++restarts;
+    MemoryStream::rewind();
+  }
+};
+
+void require_test(bool result, const char *message) {
+  if (!result)
+    throw std::runtime_error(message);
+}
+
+void test_saved_entry_positions() {
+  RootStreamFactoryGuard guard;
+  auto outer = build_tar_payload({ { "same", "ABCD" }, { "other", "----" }, { "same", "WXYZ" } });
+  set_root_stream_factory([&](const PathHierarchy &path) { return std::make_shared<MemoryStream>(path, outer); });
+  TraverserOptions options;
+  options.formats = { "tar" };
+  std::vector<Entry> saved;
+  for (Entry &entry : Traverser("root.tar", options)) {
+    if (entry.depth() == 1) {
+      entry.set_descent(false);
+      if (entry.name() == "same") {
+        saved.push_back(entry);
+      }
+    }
+  }
+
+  require_test(saved.size() == 2, "missing duplicate entries");
+  const auto &first = saved.front().path_hierarchy();
+  const auto &last = saved.back().path_hierarchy();
+  require_test(hierarchies_equal(first, last) && compare_hierarchies(first, last) == 0, "header positions changed public path comparison");
+  require_test(EntryPosition::number(first.back()) == 1 && EntryPosition::number(last.back()) == 3, "header numbers must include unrelated entries");
+  require_test(!EntryPosition::same(first, last), "duplicate entries share a reopen position");
+
+  char data[4];
+  require_test(saved.back().read(data, 2) == 2 && std::string(data, 2) == "WX", "wrong initial read");
+  Entry copy(saved.back());
+  require_test(copy.read(data, 4) == 4 && std::string(data, 4) == "WXYZ", "copy did not start at the beginning");
+  require_test(saved.front().read(data, 4) == 4 && std::string(data, 4) == "ABCD", "wrong earlier entry");
+  require_test(saved.back().read(data, 2) == 2 && std::string(data, 2) == "YZ", "independent read changed the original cursor");
+
+  outer = build_tar_payload({ { "same", "ABCD" } });
+  Entry missing(saved.back());
+  require_test(missing.read(data, 4) == -1, "missing header silently replaced by an earlier duplicate");
+}
+
+void test_nested_seek(const std::string &mode) {
+  constexpr int64_t limit = 2000000;
+  const int64_t cache = mode == "cache" ? 65536 : 0;
+  auto budget = std::make_shared<NestedReadBudget>(mode, limit, cache);
+  std::vector<uint8_t> bytes(262144);
+  for (size_t i = 0; i < bytes.size(); ++i)
+    bytes[i] = static_cast<uint8_t>(i % 251);
+  auto source = std::make_shared<MeasuredStream>(make_single_path("memory"), bytes);
+  auto start = std::chrono::steady_clock::now();
+  auto input = make_nested_stream(source, budget);
+  auto verify = [&](int64_t offset, int whence, int64_t expected, size_t length) {
+    require_test(input->seek(offset, whence) == expected, "nested seek");
+    std::vector<uint8_t> data(length);
+    size_t total = 0;
+    while (total < length) {
+      auto n = input->read(data.data() + total, length - total);
+      require_test(n > 0, "short nested read");
+      total += static_cast<size_t>(n);
+    }
+    require_test(std::equal(data.begin(), data.end(), bytes.begin() + expected), "incorrect nested bytes");
+  };
+  verify(-1024, SEEK_END, 261120, 1024);
+  require_test(input->at_end(), "end of nested input");
+  verify(-60000, SEEK_CUR, 202144, 1000);
+  verify(100, SEEK_SET, 100, 76000);
+  verify(-11000, SEEK_CUR, 65100, 12000);
+  require_test(input->seek(-1, SEEK_SET) == -1 && input->seek(1, SEEK_END) == -1 && input->seek(300000, SEEK_SET) == -1 && input->tell() == 77100, "invalid seek changed position");
+  input->rewind();
+  verify(0, SEEK_CUR, 0, 1024);
+  auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
+  std::cout << "Nested seek " << mode << " bytes=" << limit - budget->remaining.load() << " restarts=" << source->restarts << " us=" << elapsed.count() << std::endl;
+  const size_t expected_restarts = mode == "spool" ? 0 : mode == "cache" ? 2 : 5;
+  require_test(source->restarts == expected_restarts, "unexpected number of source rewinds");
+}
+
+void test_nested_traversal(const std::string &mode) {
+  RootStreamFactoryGuard guard;
+  const auto inner = bytes_to_string(build_tar_payload({ { "same", "AAAA" }, { "same", "BBBB" } }));
+  auto outer = build_tar_payload({ { "bad.001", "invalid" }, { "part", inner.substr(0, 777) }, { "part", inner.substr(777) }, { "after", "OK" } });
+  set_root_stream_factory([&](const PathHierarchy &path) { return std::make_shared<MemoryStream>(path, outer); });
+  TraverserOptions opts;
+  opts.formats = { "tar" };
+  opts.nested_read = mode;
+  opts.nested_read_limit = mode == "stream" ? 0 : 1000000;
+  opts.nested_cache_bytes = mode == "cache" ? 1024 : 0;
+  std::vector<Entry> saved;
+  int siblings = 0;
+  for (Entry &entry : Traverser("root.tar", opts)) {
+    if (entry.name() == "bad.001")
+      entry.set_multi_volume_group("bad");
+    if (entry.name() == "part") {
+      entry.set_multi_volume_group("parts");
+      entry.set_multi_volume_group("parts");
+    }
+    if (entry.name() == "after") {
+      ++siblings;
+      entry.set_descent(false);
+    }
+    if (entry.name() == "same") {
+      require_test(entry.depth() == 2 && entry.path_hierarchy()[1].multi_volume_parts().values.size() == 2, "lost parent or part");
+      saved.push_back(entry);
+      entry.set_descent(false);
+    }
+  }
+  require_test(siblings == 1 && saved.size() == 2, "wrong number of nested entries");
+  char data[4];
+  for (size_t i = 0; i < saved.size(); ++i) {
+    require_test(saved[i].read(data, sizeof(data)) == 4 && std::string(data, 4) == (i ? "BBBB" : "AAAA"), "incorrect saved payload");
+  }
+  Entry missing(saved.back());
+  outer = build_tar_payload({ { "bad.001", "invalid" }, { "part", inner.substr(0, 777) }, { "renamed", inner.substr(777) } });
+  require_test(missing.read(data, sizeof(data)) == -1, "missing part silently substituted");
+}
+
 } // namespace
 
 int main() {
   try {
+    test_saved_entry_positions();
+    for (const std::string mode : { "stream", "spool", "replay", "cache" }) {
+      test_nested_traversal(mode);
+      if (mode != "stream")
+        test_nested_seek(mode);
+    }
+
     // Test 1: StreamArchive with null stream throws
     {
       bool threw = false;
