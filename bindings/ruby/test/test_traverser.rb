@@ -370,6 +370,32 @@ class TestTraverser < Minitest::Test
     refute_empty nested_entries
   end
 
+  def test_fault_callback_unwinds_nested_reads
+    failure = ArgumentError.new('interrupted fault handler')
+    options = {nested_read: :spool, nested_read_limit: 1_000_000, formats: ['tar']}
+    Archive_r.on_fault { |_fault| raise failure }
+    before = Dir.children('/proc/self/fd').length if File.directory?('/proc/self/fd')
+    3.times do
+      raised = assert_raises(ArgumentError) { Archive_r.traverse(@broken_archive, **options) { |_| } }
+      assert_same failure, raised
+    end
+    Archive_r.on_fault(nil)
+    assert_operator Dir.children('/proc/self/fd').length, :<=, before if before
+    assert_equal 1, Archive_r.traverse(@broken_archive, **options).count { |entry| entry.name == 'ok.txt' }
+  end
+
+  def test_stream_factory_exception_during_traversal_and_saved_read
+    saved = Archive_r.traverse(@broken_archive, formats: ['tar']).find { |entry| entry.name == 'ok.txt' }
+    failure = ArgumentError.new('interrupted stream factory')
+    Archive_r.register_stream_factory { |_path| raise failure }
+    raised = assert_raises(ArgumentError) { Archive_r.traverse(@broken_archive) { |_| } }
+    assert_same failure, raised
+    assert_same failure, assert_raises(ArgumentError) { saved.read(1) }
+    assert_same failure, assert_raises(ArgumentError) { saved.read }
+    Archive_r.register_stream_factory(nil)
+    assert_equal "outer intact file\n", saved.read
+  end
+
   def test_fault_callback_receives_nested_fault
     faults = []
     Archive_r.on_fault(proc { |fault| faults << fault })

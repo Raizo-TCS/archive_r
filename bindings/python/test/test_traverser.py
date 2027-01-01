@@ -308,6 +308,30 @@ class TestTraverser(unittest.TestCase):
                                               (2, b"nested seek sample")])
                     self.assertEqual([e.read() for e in saved], [body for _, body in events])
 
+    def test_invalid_last_group_resumes_outer_parent(self):
+        child = self.make_tar([("item", b"A")])
+        parent = self.make_tar([("a.001", child), ("b.001", b"invalid"), ("after", b"ok")])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "root.tar"
+            path.write_bytes(self.make_tar([("parent.tar", parent), ("outer", b"tail")]))
+            for mode in ("stream", "spool", "replay", "cache"):
+                with self.subTest(mode=mode):
+                    faults = []
+                    archive_r.on_fault(faults.append)
+                    options = dict(formats=["tar"], nested_read=mode)
+                    if mode != "stream":
+                        options["nested_read_limit"] = 1_000_000
+                    if mode == "cache":
+                        options["nested_cache_bytes"] = 2048
+                    seen = []
+                    for entry in archive_r.Traverser(str(path), **options):
+                        if entry.name.endswith(".001"):
+                            entry.set_multi_volume_group(entry.name)
+                        elif entry.name in ("after", "item", "outer"):
+                            seen.append((entry.name, entry.depth, entry.read()))
+                    self.assertEqual(seen, [("after", 2, b"ok"), ("item", 3, b"A"), ("outer", 1, b"tail")])
+                    self.assertEqual([fault["hierarchy"][1:] for fault in faults], [["parent.tar", ["b.001"]]])
+
     def test_nested_read_limits(self):
         for kwargs in (dict(nested_read="unknown"), dict(nested_read="spool"),
                        dict(nested_read_limit=1), dict(nested_read="cache", nested_read_limit=1),

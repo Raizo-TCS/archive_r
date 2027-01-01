@@ -428,6 +428,18 @@ void test_saved_entry_positions() {
   require_test(saved.front().read(data, 4) == 4 && std::string(data, 4) == "ABCD", "wrong earlier entry");
   require_test(saved.back().read(data, 2) == 2 && std::string(data, 2) == "YZ", "independent read changed the original cursor");
 
+  Entry retry(saved.back());
+  set_root_stream_factory([](const PathHierarchy &) -> std::shared_ptr<IDataStream> { throw std::runtime_error("interrupted factory"); });
+  bool interrupted = false;
+  try {
+    retry.read(data, 4);
+  } catch (const std::runtime_error &error) {
+    interrupted = std::string(error.what()) == "interrupted factory";
+  }
+  require_test(interrupted, "factory exception not propagated");
+  set_root_stream_factory([&](const PathHierarchy &path) { return std::make_shared<MemoryStream>(path, outer); });
+  require_test(retry.read(data, 4) == 4 && std::string(data, 4) == "WXYZ", "interrupted reopen left an unusable cursor");
+
   outer = build_tar_payload({ { "same", "ABCD" } });
   Entry missing(saved.back());
   require_test(missing.read(data, 4) == -1, "missing header silently replaced by an earlier duplicate");

@@ -361,6 +361,23 @@ static VALUE entry_fault_to_rb(const EntryFault &fault) {
   return hash;
 }
 
+// A Ruby jump would bypass C++ destructors. Resume it at the Ruby method boundary.
+struct RubyCallbackExit {
+  int state;
+};
+
+template <typename Callback> static void protect_ruby_callback(Callback callback) {
+  auto invoke = [](VALUE data) -> VALUE {
+    (*reinterpret_cast<Callback *>(data))();
+    return Qnil;
+  };
+  int state = 0;
+  rb_protect(invoke, reinterpret_cast<VALUE>(&callback), &state);
+  if (state) {
+    throw RubyCallbackExit{ state };
+  }
+}
+
 static FaultCallback make_ruby_fault_callback(VALUE callable) {
   if (NIL_P(callable)) {
     return {};
@@ -373,25 +390,7 @@ static FaultCallback make_ruby_fault_callback(VALUE callable) {
 
   auto holder = std::make_shared<RubyCallbackHolder>(callable);
 
-  return [holder](const EntryFault &fault) {
-    struct InvokePayload {
-      std::shared_ptr<RubyCallbackHolder> holder;
-      VALUE fault_hash;
-    } payload{ holder, entry_fault_to_rb(fault) };
-
-    auto invoke = [](VALUE data) -> VALUE {
-      auto *info = reinterpret_cast<InvokePayload *>(data);
-      static ID id_call_inner = rb_intern("call");
-      return rb_funcall(info->holder->proc_value, id_call_inner, 1, info->fault_hash);
-    };
-
-    int state = 0;
-    rb_protect(invoke, reinterpret_cast<VALUE>(&payload), &state);
-    if (state != 0) {
-      rb_jump_tag(state);
-    }
-    return;
-  };
+  return [holder](const EntryFault &fault) { protect_ruby_callback([&]() { rb_funcall(holder->proc_value, rb_id_call_method, 1, entry_fault_to_rb(fault)); }); };
 }
 
 // Helper: Convert Ruby hash options into TraverserOptions
@@ -552,25 +551,6 @@ static std::vector<PathHierarchy> rb_paths_to_hierarchies(VALUE paths) {
   return result;
 }
 
-static VALUE invoke_ruby_stream_factory(const std::shared_ptr<RubyCallbackHolder> &holder, const PathHierarchy &hierarchy) {
-  struct FactoryPayload {
-    std::shared_ptr<RubyCallbackHolder> holder;
-    VALUE arg;
-  } payload{ holder, path_hierarchy_to_rb(hierarchy) };
-
-  auto invoke = [](VALUE data) -> VALUE {
-    auto *info = reinterpret_cast<FactoryPayload *>(data);
-    return rb_funcall(info->holder->proc_value, rb_id_call_method, 1, info->arg);
-  };
-
-  int state = 0;
-  VALUE result = rb_protect(invoke, reinterpret_cast<VALUE>(&payload), &state);
-  if (state != 0) {
-    rb_jump_tag(state);
-  }
-  return result;
-}
-
 static std::shared_ptr<IDataStream> stream_from_ruby_value(VALUE value, const PathHierarchy &requested) {
   if (NIL_P(value)) {
     return nullptr;
@@ -702,8 +682,12 @@ static VALUE archive_r_register_stream_factory(int argc, VALUE *argv, VALUE self
   auto holder = std::make_shared<RubyCallbackHolder>(callable);
 
   RootStreamFactory factory = [holder](const PathHierarchy &hierarchy) -> std::shared_ptr<IDataStream> {
-    VALUE result = invoke_ruby_stream_factory(holder, hierarchy);
-    return stream_from_ruby_value(result, hierarchy);
+    std::shared_ptr<IDataStream> stream;
+    protect_ruby_callback([&]() {
+      VALUE result = rb_funcall(holder->proc_value, rb_id_call_method, 1, path_hierarchy_to_rb(hierarchy));
+      stream = stream_from_ruby_value(result, hierarchy);
+    });
+    return stream;
   };
 
   set_root_stream_factory(factory);
@@ -887,12 +871,42 @@ static VALUE entry_set_multi_volume_group(int argc, VALUE *argv, VALUE self) {
   return Qnil;
 }
 
+static VALUE read_entry_payload(Entry &entry, size_t requested_size) {
+  if (requested_size > 0) {
+    std::vector<uint8_t> buffer(requested_size);
+    const ssize_t bytes_read = entry.read(buffer.data(), buffer.size());
+    if (bytes_read < 0) {
+      return Qnil;
+    }
+    return rb_str_new(reinterpret_cast<const char *>(buffer.data()), static_cast<long>(bytes_read));
+  }
+
+  std::string aggregate;
+  const uint64_t reported_size = entry.size();
+  if (reported_size > 0 && reported_size <= static_cast<uint64_t>(std::numeric_limits<size_t>::max())) {
+    aggregate.reserve(static_cast<size_t>(reported_size));
+  }
+
+  std::vector<uint8_t> chunk(64 * 1024);
+  while (true) {
+    const ssize_t bytes_read = entry.read(chunk.data(), chunk.size());
+    if (bytes_read < 0) {
+      return Qnil;
+    }
+    if (bytes_read == 0) {
+      break;
+    }
+    aggregate.append(reinterpret_cast<const char *>(chunk.data()), static_cast<size_t>(bytes_read));
+  }
+
+  return rb_str_new(aggregate.data(), static_cast<long>(aggregate.size()));
+}
+
 // Entry#read(length = nil) -> String
 static VALUE entry_read(int argc, VALUE *argv, VALUE self) {
   VALUE length_val = Qnil;
   rb_scan_args(argc, argv, "01", &length_val);
 
-  bool bounded_read = false;
   size_t requested_size = 0;
   if (!NIL_P(length_val)) {
     long long length_long = NUM2LL(length_val);
@@ -904,47 +918,28 @@ static VALUE entry_read(int argc, VALUE *argv, VALUE self) {
         rb_raise(rb_eRangeError, "requested length exceeds platform limits");
       }
       requested_size = static_cast<size_t>(length_long);
-      bounded_read = true;
     }
     // Negative values fall through to the streaming path (full read)
   }
 
   Entry *entry = entry_for_read(self);
-  const std::string entry_path_str = entry->path();
-
+  int state = 0;
+  VALUE error = Qnil;
   try {
-    if (bounded_read) {
-      std::vector<uint8_t> buffer(requested_size);
-      const ssize_t bytes_read = entry->read(buffer.data(), buffer.size());
-      if (bytes_read < 0) {
-        rb_raise(rb_eRuntimeError, "Failed to read entry payload at %s", entry_path_str.c_str());
-      }
-      return rb_str_new(reinterpret_cast<const char *>(buffer.data()), static_cast<long>(bytes_read));
+    VALUE data = read_entry_payload(*entry, requested_size);
+    if (!NIL_P(data)) {
+      return data;
     }
-
-    std::string aggregate;
-    const uint64_t reported_size = entry->size();
-    if (reported_size > 0 && reported_size <= static_cast<uint64_t>(std::numeric_limits<size_t>::max())) {
-      aggregate.reserve(static_cast<size_t>(reported_size));
-    }
-
-    std::vector<uint8_t> chunk(64 * 1024);
-    while (true) {
-      const ssize_t bytes_read = entry->read(chunk.data(), chunk.size());
-      if (bytes_read < 0) {
-        rb_raise(rb_eRuntimeError, "Failed to read entry payload at %s", entry_path_str.c_str());
-      }
-      if (bytes_read == 0) {
-        break;
-      }
-      aggregate.append(reinterpret_cast<const char *>(chunk.data()), static_cast<size_t>(bytes_read));
-    }
-
-    return rb_str_new(aggregate.data(), static_cast<long>(aggregate.size()));
+    error = rb_exc_new_str(rb_eRuntimeError, rb_sprintf("Failed to read entry payload at %s", entry->path().c_str()));
+  } catch (const RubyCallbackExit &exit) {
+    state = exit.state;
   } catch (const std::exception &e) {
-    rb_raise(rb_eRuntimeError, "Failed to read entry at %s: %s", entry_path_str.c_str(), e.what());
-    return Qnil;
+    error = rb_exc_new_str(rb_eRuntimeError, rb_sprintf("Failed to read entry at %s: %s", entry->path().c_str(), e.what()));
   }
+  if (state) {
+    rb_jump_tag(state);
+  }
+  rb_exc_raise(error);
 }
 
 // Entry#metadata -> Hash
@@ -1035,6 +1030,8 @@ static VALUE traverser_each(VALUE self) {
         break;
       }
     }
+  } catch (const RubyCallbackExit &exit) {
+    state = exit.state;
   } catch (const std::exception &e) {
     rb_raise(rb_eRuntimeError, "Error during traversal: %s", e.what());
   }

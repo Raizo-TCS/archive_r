@@ -152,11 +152,11 @@ std::shared_ptr<ArchiveStackOrchestrator> Entry::Impl::ensure_orchestrator() {
   }
 
   ArchiveOption opts = _archive_options.value_or(ArchiveOption{});
-  _orchestrator = std::make_shared<ArchiveStackOrchestrator>(opts);
-  if (!_orchestrator->synchronize_to_hierarchy(_path_hierarchy)) {
-    _orchestrator.reset();
+  auto candidate = std::make_shared<ArchiveStackOrchestrator>(opts);
+  if (!candidate->synchronize_to_hierarchy(_path_hierarchy)) {
     return nullptr;
   }
+  _orchestrator = std::move(candidate);
   _shares_traverser_orchestrator = false;
   return _orchestrator;
 }
