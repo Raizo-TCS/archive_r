@@ -79,15 +79,22 @@ class TestTraverser < Minitest::Test
           end
         end
       end
-      saved = []
-      Archive_r::Traverser.new(path, formats: ['tar']).each do |entry|
-        next if entry.depth.zero?
-
-        entry.set_descent(false)
-        saved << entry
-      end
-      assert_equal %w[AAAA BBBB], saved.map(&:read)
+      assert_equal %w[AAAA BBBB], read_saved_duplicates(path)
+    ensure
+      # Release detached readers before Windows removes the temporary archive.
+      GC.start
     end
+  end
+
+  def read_saved_duplicates(path)
+    saved = []
+    Archive_r::Traverser.new(path, formats: ['tar']).each do |entry|
+      next if entry.depth.zero?
+
+      entry.set_descent(false)
+      saved << entry
+    end
+    saved.map(&:read)
   end
 
   def nested_options(mode)
