@@ -11,7 +11,9 @@
 #include <algorithm>
 #include <archive.h>
 #include <archive_entry.h>
+#include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -528,6 +530,139 @@ void test_nested_seek_boundaries(const std::string &mode) {
   }
 }
 
+SpoolFileOps tracked_spool(int &closed) {
+  SpoolFileOps ops;
+  ops.close = [&closed](FILE *file) {
+    ++closed;
+    std::fclose(file);
+  };
+  return ops;
+}
+
+void test_spool_limits(size_t size, int64_t limit) {
+  std::vector<uint8_t> bytes(size);
+  for (size_t i = 0; i < size; ++i) {
+    bytes[i] = static_cast<uint8_t>(i % 251);
+  }
+  const auto path = make_single_path("child.tar");
+  auto source = std::make_shared<MeasuredStream>(path, bytes);
+  auto budget = std::make_shared<NestedReadBudget>("spool", limit, 0);
+  const auto length = static_cast<int64_t>(size);
+  int closed = 0;
+  try {
+    auto input = make_spool_stream(source, budget, tracked_spool(closed));
+    require_test(length <= limit && input->tell() == 0 && closed == 0, "unexpected spool open result");
+    std::vector<uint8_t> result(size + 1);
+    require_test(input->read(result.data(), result.size()) == length && input->at_end(), "spool length or EOF mismatch");
+    require_test(std::equal(bytes.begin(), bytes.end(), result.begin()), "spool contents differ");
+    require_test(input->read(result.data(), 1) == 0, "spool EOF returned data");
+    input->rewind();
+    require_test(input->read(result.data(), result.size()) == length && source->restarts == 0, "rewind touched the source");
+    require_test(budget->remaining.load() == limit - length, "spool reread consumed budget");
+  } catch (const EntryFaultError &error) {
+    const auto &fault = error.fault();
+    require_test(length > limit && fault.message.find("nested_read_limit exceeded") != std::string::npos, "unexpected spool failure");
+    require_test(budget->remaining.load() == 0 && source->tell() == limit + 1, "incorrect limit probe");
+    require_test(hierarchies_equal(fault.hierarchy, path), "limit failure lost child hierarchy");
+  }
+  require_test(closed == 1, "spool file must close exactly once");
+}
+
+int fail_spool_seek(FILE *, int64_t) {
+  errno = EIO;
+  return -1;
+}
+
+void inject_spool_failure(SpoolFileOps &ops, const std::string &operation) {
+  if (operation == "create") {
+    ops.create = []() -> FILE * {
+      errno = EMFILE;
+      return nullptr;
+    };
+  } else if (operation == "write") {
+    ops.write = [](const void *data, size_t, size_t size, FILE *file) {
+      if (size == 32768) {
+        return std::fwrite(data, 1, size, file);
+      }
+      errno = ENOSPC;
+      return size - 1;
+    };
+  } else if (operation == "flush") {
+    ops.flush = [](FILE *) {
+      errno = ENOSPC;
+      return EOF;
+    };
+  } else if (operation == "read") {
+    ops.read = [](void *, size_t, size_t, FILE *) -> size_t {
+      errno = EIO;
+      return 0;
+    };
+    // The diagnostic call must not erase the errno from the failed read.
+    ops.error = [](FILE *) {
+      errno = 0;
+      return 1;
+    };
+  } else {
+    ops.seek = operation == "initial seek" ? fail_spool_seek : [](FILE *file, int64_t target) {
+      if (target != 7) {
+        return SpoolFileOps{}.seek(file, target);
+      }
+      return fail_spool_seek(file, target);
+    };
+  }
+}
+
+void test_spool_failures() {
+  const auto path = make_single_path("child.tar");
+  for (const std::string operation : { "create", "write", "flush", "initial seek", "seek", "read" }) {
+    auto source = std::make_shared<MeasuredStream>(path, std::vector<uint8_t>(32770, 42));
+    auto budget = std::make_shared<NestedReadBudget>("spool", 32770, 0);
+    int closed = 0;
+    auto ops = tracked_spool(closed);
+    inject_spool_failure(ops, operation);
+    std::shared_ptr<IDataStream> input;
+    try {
+      input = make_spool_stream(source, budget, std::move(ops));
+      require_test(input->seek(3, SEEK_SET) == 3, "spool initial position failed");
+      if (operation == "read") {
+        char byte;
+        input->read(&byte, 1);
+      } else {
+        input->seek(7, SEEK_SET);
+      }
+      throw std::runtime_error("missing spool fault for " + operation);
+    } catch (const EntryFaultError &error) {
+      const auto &fault = error.fault();
+      const std::string name = operation == "initial seek" ? "seek" : operation;
+      const int code = operation == "create" ? EMFILE : (operation == "write" || operation == "flush") ? ENOSPC : EIO;
+      require_test(hierarchies_equal(fault.hierarchy, path), "spool fault lost hierarchy");
+      if (fault.errno_value != code) {
+        throw std::runtime_error(operation + " expected errno " + std::to_string(code) + ", got " + std::to_string(fault.errno_value));
+      }
+      require_test(fault.message.find("operation=" + name + ",") != std::string::npos, "spool fault lost operation");
+      const auto offset = operation == "create" ? 0 : operation == "write" ? 32768 : 32770;
+      require_test(fault.message.find("source_offset=" + std::to_string(offset) + "]") != std::string::npos, "wrong spool transfer count");
+      if (operation == "seek" || operation == "read") {
+        require_test(input && input->tell() == 3 && closed == 0, "failed operation moved or closed the spool");
+      } else {
+        require_test(!input, "failed spool construction returned a stream");
+      }
+    }
+    input.reset();
+    require_test(closed == (operation == "create" ? 0 : 1), "spool failure leaked or double-closed a handle");
+  }
+}
+
+void test_spool() {
+  test_spool_limits(0, 1);
+  for (int64_t size : { 32767, 32768, 32769 }) {
+    for (int64_t limit : { size - 1, size, size + 1 }) {
+      test_spool_limits(static_cast<size_t>(size), limit);
+    }
+  }
+  test_spool_failures();
+}
+
 void test_nested_seek(const std::string &mode) {
   constexpr int64_t limit = 2000000;
   const int64_t cache = mode == "cache" ? 65536 : 0;
@@ -610,6 +745,7 @@ int main() {
     test_read_failure_notification();
     test_nested_input_fault();
     test_shared_nested_budget();
+    test_spool();
     for (const std::string mode : { "stream", "spool", "replay", "cache" }) {
       test_nested_traversal(mode);
       if (mode != "stream") {

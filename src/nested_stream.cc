@@ -26,6 +26,14 @@ void validate_nested_read(const std::string &mode, int64_t limit, int64_t cache_
   }
 }
 
+int SpoolFileOps::seek_absolute(FILE *file, int64_t target) {
+#ifdef _WIN32
+  return _fseeki64(file, target, SEEK_SET);
+#else
+  return fseeko(file, target, SEEK_SET);
+#endif
+}
+
 namespace {
 
 class NestedStream : public IDataStream {
@@ -114,50 +122,55 @@ private:
 
 class SpoolStream final : public NestedStream {
 public:
-  SpoolStream(std::shared_ptr<IDataStream> source, std::shared_ptr<NestedReadBudget> budget)
+  SpoolStream(std::shared_ptr<IDataStream> source, std::shared_ptr<NestedReadBudget> budget, SpoolFileOps ops)
       : NestedStream(std::move(source), std::move(budget))
-      , file_(std::tmpfile()) {
+      , ops_(std::move(ops))
+      , file_(nullptr, std::move(ops_.close)) {
     length_ = 0;
-    if (!file_)
-      fail("create");
-    std::array<unsigned char, 32768> buffer;
-    while (size_t n = consume(buffer.data(), buffer.size(), "spool", length_)) {
-      if (std::fwrite(buffer.data(), 1, n, file_.get()) != n)
-        fail("write");
-      length_ += n;
+    file_.reset(ops_.create());
+    if (!file_) {
+      fail("create", errno);
     }
-    if (std::fflush(file_.get()) != 0)
-      fail("flush");
+    copy_input();
     reposition(0);
   }
 
   ssize_t read(void *buffer, size_t size) override {
-    const size_t n = std::fread(buffer, 1, size, file_.get());
-    if (n < size && std::ferror(file_.get()))
-      fail("read");
+    const size_t n = ops_.read(buffer, 1, size, file_.get());
+    // Preserve the read error before querying the stream's error indicator.
+    const int code = errno;
+    if (n < size && ops_.error(file_.get())) {
+      fail("read", code);
+    }
     position_ += n;
     return static_cast<ssize_t>(n);
   }
 
 private:
-  struct CloseFile {
-    void operator()(FILE *file) const { std::fclose(file); }
-  };
-  std::unique_ptr<FILE, CloseFile> file_;
+  SpoolFileOps ops_;
+  std::unique_ptr<FILE, std::function<void(FILE *)>> file_;
 
-  [[noreturn]] void fail(const char *operation) const {
-    const int code = errno;
+  void copy_input() {
+    std::array<unsigned char, 32768> buffer;
+    while (size_t n = consume(buffer.data(), buffer.size(), "spool", length_)) {
+      if (ops_.write(buffer.data(), 1, n, file_.get()) != n) {
+        fail("write", errno);
+      }
+      length_ += n;
+    }
+    if (ops_.flush(file_.get()) != 0) {
+      fail("flush", errno);
+    }
+  }
+
+  [[noreturn]] void fail(const char *operation, int code) const {
     throw make_entry_fault_error(format_errno_error(std::string("Temporary file ") + operation, code) + fault_context(operation, length_), source_hierarchy(), code);
   }
 
   void reposition(int64_t target) override {
-#ifdef _WIN32
-    if (_fseeki64(file_.get(), target, SEEK_SET) != 0)
-      fail("seek");
-#else
-    if (fseeko(file_.get(), target, SEEK_SET) != 0)
-      fail("seek");
-#endif
+    if (ops_.seek(file_.get(), target) != 0) {
+      fail("seek", errno);
+    }
   }
 };
 
@@ -237,9 +250,13 @@ private:
 
 } // namespace
 
+std::shared_ptr<IDataStream> make_spool_stream(std::shared_ptr<IDataStream> source, std::shared_ptr<NestedReadBudget> budget, SpoolFileOps ops) {
+  return std::make_shared<SpoolStream>(std::move(source), std::move(budget), std::move(ops));
+}
+
 std::shared_ptr<IDataStream> make_nested_stream(std::shared_ptr<IDataStream> source, std::shared_ptr<NestedReadBudget> budget) {
   if (budget->spool)
-    return std::make_shared<SpoolStream>(std::move(source), std::move(budget));
+    return make_spool_stream(std::move(source), std::move(budget), {});
   return std::make_shared<ReplayStream>(std::move(source), std::move(budget));
 }
 
