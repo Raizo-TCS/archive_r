@@ -265,34 +265,27 @@ Common format names: `"7zip"`, `"ar"`, `"cab"`, `"cpio"`, `"iso9660"`, `"lha"`, 
 
 ## Custom Stream Factories
 
-You can provide custom stream objects (file-like objects with `read()` method) to override the default file opening behavior:
+A factory receives the root path hierarchy. Return an `archive_r.Stream` subclass
+initialized with that hierarchy, or return `None` to use the default reader.
 
 ```python
 import archive_r
-import io
 
-# Register a custom stream factory
-def custom_stream_factory(path):
-    """Return a file-like object for the given path"""
-    if path == "special_file.bin":
-        # Return custom data source
-        return io.BytesIO(b"custom content")
-    # Return None to use default file opening
-    return None
+class FileStream(archive_r.Stream):
+    def open_part_io(self, part):
+        return open(part[0], "rb")
 
-archive_r.register_stream_factory(custom_stream_factory)
-
-with archive_r.Traverser("test.zip") as traverser:
-    for entry in traverser:
-        # When traverser needs to open "special_file.bin",
-        # your factory will provide the BytesIO stream
-        pass
+archive_r.register_stream_factory(FileStream)
+try:
+    with archive_r.Traverser("test.zip") as traverser:
+        for entry in traverser:
+            print(entry.name)
+finally:
+    archive_r.register_stream_factory(None)
 ```
 
-Stream objects must provide:
-- `read(size)`: Read up to `size` bytes
-- Optional: `seek(offset, whence)`, `tell()` for seekable streams
-- Optional: `rewind()` (defaults to `seek(0, 0)` if not provided)
+The traversal keeps the stream alive until its last reference is released.
+Avoid retaining streams in the factory if you want their files closed promptly.
 
 ---
 
@@ -548,11 +541,10 @@ archive_r.register_stream_factory(factory_func)
 Register a callback to provide custom stream objects for file access.
 
 **Parameters**:
-- `factory_func`: Callable that takes a file path (str) and returns a file-like object or None
-
-**Stream object requirements**:
-- Must provide `read(size)` method
-- Optional: `seek(offset, whence)`, `tell()`, `rewind()`
+- `factory_func` receives the hierarchy and returns an `archive_r.Stream` instance
+  or `None`. Pass `None` to unregister the factory.
+- The stream's `open_part_io(part)` returns a file-like object with `read(size)`.
+  For seekable input, provide `seek(offset, whence)` and `tell()`.
 
 #### Function: `on_fault`
 

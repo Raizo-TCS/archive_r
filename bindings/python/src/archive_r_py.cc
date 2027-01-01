@@ -174,28 +174,11 @@ public:
       , active_io_(py::none())
       , io_seekable_(false)
       , io_tellable_(false)
-      , io_closeable_(false)
-      , self_reference_(nullptr) {}
+      , io_closeable_(false) {}
 
   ~PyUserStream() override {
     py::gil_scoped_acquire gil;
     release_active_io();
-    if (self_reference_ != nullptr) {
-      Py_DECREF(self_reference_);
-      self_reference_ = nullptr;
-    }
-  }
-
-  void retain_python_owner(const py::object &owner) {
-    PyObject *new_owner = owner.ptr();
-    if (new_owner == self_reference_) {
-      return;
-    }
-    Py_XINCREF(new_owner);
-    if (self_reference_ != nullptr) {
-      Py_DECREF(self_reference_);
-    }
-    self_reference_ = new_owner;
   }
 
 protected:
@@ -351,7 +334,6 @@ private:
   bool io_seekable_;
   bool io_tellable_;
   bool io_closeable_;
-  PyObject *self_reference_;
 };
 
 void register_python_stream_factory(const py::object &callable) {
@@ -374,11 +356,15 @@ void register_python_stream_factory(const py::object &callable) {
       throw py::type_error("stream factory must return None or an archive_r.Stream instance");
     }
     auto stream = result.cast<std::shared_ptr<PyUserStream>>();
-    stream->retain_python_owner(result);
     if (!hierarchies_equal(stream->source_hierarchy(), hierarchy)) {
       throw py::value_error("Stream subclass must be initialized with the hierarchy provided to the factory");
     }
-    return stream;
+    // Keep the Python subclass alive only while the traversal owns this stream.
+    std::shared_ptr<PyObject> owner(result.release().ptr(), [](PyObject *object) {
+      py::gil_scoped_acquire gil;
+      Py_DECREF(object);
+    });
+    return std::shared_ptr<IDataStream>(owner, stream.get());
   };
 
   set_root_stream_factory(factory);

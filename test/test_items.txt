@@ -146,6 +146,19 @@ test_filter_files
 test_traverser_with_options
 test_metadata_selection
 test_metadata_missing_value
+test_stream_factory_lifetime[mode='stream', completion='eof']
+test_stream_factory_lifetime[mode='stream', completion='break']
+test_stream_factory_lifetime[mode='stream', completion='exception']
+test_stream_factory_lifetime[mode='spool', completion='eof']
+test_stream_factory_lifetime[mode='spool', completion='break']
+test_stream_factory_lifetime[mode='spool', completion='exception']
+test_stream_factory_lifetime[mode='replay', completion='eof']
+test_stream_factory_lifetime[mode='replay', completion='break']
+test_stream_factory_lifetime[mode='replay', completion='exception']
+test_stream_factory_lifetime[mode='cache', completion='eof']
+test_stream_factory_lifetime[mode='cache', completion='break']
+test_stream_factory_lifetime[mode='cache', completion='exception']
+test_rejected_stream_factory_lifetime
 test_stream_factory_with_bytes_io
 test_stream_factory_path_override
 test_stream_factory_with_custom_stream_without_seek

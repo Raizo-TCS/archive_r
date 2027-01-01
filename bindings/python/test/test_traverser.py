@@ -2,6 +2,7 @@
 # Copyright (c) 2025 archive_r Team
 
 import base64
+import gc
 import gzip
 import io
 import itertools
@@ -10,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import weakref
 import zipfile
 from pathlib import Path
 
@@ -764,6 +766,76 @@ class TestTraverser(unittest.TestCase):
         self.assertEqual(entry.name, expected_name)
         self.assertNotIn("uid", metadata)
         self.assertIsNone(entry.metadata_value("uid"))
+
+    def test_stream_factory_lifetime(self):
+        for mode in ("stream", "spool", "replay", "cache"):
+            for completion in ("eof", "break", "exception"):
+                with self.subTest(mode=mode, completion=completion):
+                    self.check_stream_lifetime(mode, completion)
+
+    def check_stream_lifetime(self, mode, completion):
+        streams, handles = [], []
+
+        class Reader(archive_r.Stream):
+            def open_part_io(self, part):
+                handle = open(part[0], "rb")
+                handles.append(handle)
+                return handle
+
+        def factory(hierarchy):
+            stream = Reader(hierarchy)
+            streams.append(weakref.ref(stream))
+            return stream
+
+        def traverse():
+            found = False
+            with archive_r.Traverser(self.simple_archive, **self.nested_options(mode)) as reader:
+                for entry in reader:
+                    if entry.depth == 2:
+                        self.assertIsNotNone(streams[-1]())
+                        if completion == "exception":
+                            raise RuntimeError("stop traversal")
+                        if completion == "break":
+                            break
+                    if entry.name == "deep.txt":
+                        self.assertEqual(entry.read(), b"deep content\n")
+                        found = True
+                else:
+                    self.assertEqual(completion, "eof")
+                    self.assertTrue(found)
+
+        archive_r.register_stream_factory(factory)
+        try:
+            if completion == "exception":
+                with self.assertRaisesRegex(RuntimeError, "stop traversal"):
+                    traverse()
+            else:
+                traverse()
+        finally:
+            archive_r.register_stream_factory(None)
+        gc.collect()
+        self.assertTrue(streams)
+        self.assertTrue(handles)
+        self.assertTrue(all(ref() is None for ref in streams))
+        self.assertTrue(all(handle.closed for handle in handles))
+
+    def test_rejected_stream_factory_lifetime(self):
+        streams = []
+
+        def factory(hierarchy):
+            stream = self.PayloadStream([hierarchy[0] + ".wrong"], b"")
+            streams.append(weakref.ref(stream))
+            return stream
+
+        archive_r.register_stream_factory(factory)
+        try:
+            with self.assertRaisesRegex(ValueError, "hierarchy provided to the factory"):
+                self._collect_paths(self.simple_archive)
+        finally:
+            archive_r.register_stream_factory(None)
+        gc.collect()
+        self.assertTrue(streams)
+        self.assertTrue(all(ref() is None for ref in streams))
 
     def test_stream_factory_with_bytes_io(self):
         expected = self._collect_paths(self.simple_archive)
