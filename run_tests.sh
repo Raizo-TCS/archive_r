@@ -389,7 +389,7 @@ fi
 # The default remains core-only. A full run uses freshly produced logs,
 # never a wheel or gem log left over from another invocation.
 report_status=0
-"$PYTHON" -B test/test_report_items.py || report_status=1
+"$PYTHON" -B test/test_report_items.py 2>&1 || report_status=1
 if [ "$ALL_TESTS" -eq 1 ]; then
     ./bindings/ruby/run_binding_tests.sh || report_status=1
     ./bindings/python/run_binding_tests.sh || report_status=1
