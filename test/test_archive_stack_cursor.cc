@@ -755,7 +755,7 @@ void test_replay_shortened_input() {
 
     ssize_t read(void *buffer, size_t size) override {
       if (restarts) {
-        size = std::min(size, static_cast<size_t>(3 - tell()));
+        size = std::min<size_t>(size, static_cast<size_t>(3 - tell()));
       }
       return MeasuredStream::read(buffer, size);
     }
