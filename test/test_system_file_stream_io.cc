@@ -3,6 +3,7 @@
 
 #include "entry_fault_error.h"
 #include "system_file_stream.h"
+#include "test_report.h"
 
 #include <cerrno>
 #include <cstring>
@@ -92,8 +93,10 @@ std::string make_temp_dir(const std::string &name) {
 } // namespace
 
 int main() {
-  bool ok = true;
+  test_report::Cases cases;
+  bool &ok = cases.ok;
 
+  cases.start("empty_hierarchy");
   // Constructor should reject empty hierarchy.
   {
     bool threw = false;
@@ -105,6 +108,7 @@ int main() {
     ok = ok && expect(threw, "SystemFileStream(empty hierarchy) should throw std::invalid_argument");
   }
 
+  cases.start("file");
   // Basic read/seek/tell on an existing file.
   const std::string path = make_temp_file_with_content();
   try {
@@ -141,6 +145,7 @@ int main() {
     ok = false;
   }
 
+  cases.start("missing");
   // Open failure path: non-existent file should throw EntryFaultError on first read.
   try {
     auto stream = std::make_shared<SystemFileStream>(make_single_path("build/tmp_system_file_stream/does_not_exist.bin"));
@@ -155,6 +160,7 @@ int main() {
     ok = false;
   }
 
+  cases.start("seek_bounds");
   // Seek corner cases: invalid whence and out-of-range positions.
   try {
     const std::string p = make_temp_file_with_content();
@@ -166,6 +172,7 @@ int main() {
     ok = false;
   }
 
+  cases.start("split");
   // Multi-volume read/seek should work across part boundaries.
   try {
     const std::string part1 = write_temp_file("mv_part001.bin", "ABC");
@@ -201,6 +208,7 @@ int main() {
     ok = false;
   }
 
+  cases.start("missing_part");
   // Multi-volume error paths: missing part should fail seek and fail when advancing.
   try {
     const std::string part1 = write_temp_file("mv_missing_part001.bin", "XYZ");
@@ -229,6 +237,7 @@ int main() {
     ok = false;
   }
 
+  cases.start("directory");
   // Directory-as-file should fail (either open or read) with EntryFaultError.
   try {
     const std::string dir = make_temp_dir("dir_as_file");
@@ -246,7 +255,7 @@ int main() {
     ok = false;
   }
 
-  if (!ok) {
+  if (!cases.finish()) {
     return 1;
   }
 

@@ -4,6 +4,7 @@
 #include "archive_r/entry_fault.h"
 #include "archive_r/path_hierarchy_utils.h"
 #include "archive_r/traverser.h"
+#include "test_report.h"
 
 #include <iostream>
 #include <string>
@@ -56,6 +57,7 @@ bool run_format_case(const std::string &path, const std::string &format_name) {
     if (format_name == "ar" && faults.size() == 1 && faults[0].message.find("Unrecognized archive format") != std::string::npos) {
       // Some Windows libarchive builds may not include ar support.
       std::cout << "[SKIP] ar format not supported by libarchive in this environment: " << faults[0].message << std::endl;
+      test_report::skip(format_name);
       return true;
     }
 
@@ -78,7 +80,7 @@ bool run_format_case(const std::string &path, const std::string &format_name) {
     }
   }
 
-  return ok;
+  return test_report::record(format_name, ok);
 }
 
 } // namespace

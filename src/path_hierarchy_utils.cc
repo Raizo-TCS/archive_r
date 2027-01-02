@@ -3,6 +3,7 @@
 
 #include "archive_r/path_hierarchy_utils.h"
 
+#include "entry_position.h"
 #include <algorithm>
 #include <filesystem>
 
@@ -170,11 +171,12 @@ PathHierarchy pathhierarchy_select_single_part(const PathHierarchy &logical, std
 
   PathHierarchy result = parent_hierarchy(logical);
   append_single(result, pathhierarchy_volume_entry_name(logical, index));
+  EntryPosition::select(result.back(), logical.back(), index);
   return result;
 }
 
 void sort_hierarchies(std::vector<PathHierarchy> &hierarchies) {
-  std::sort(hierarchies.begin(), hierarchies.end(), [](const PathHierarchy &lhs, const PathHierarchy &rhs) { return archive_r::compare_hierarchies(lhs, rhs) < 0; });
+  std::stable_sort(hierarchies.begin(), hierarchies.end(), [](const PathHierarchy &lhs, const PathHierarchy &rhs) { return archive_r::compare_hierarchies(lhs, rhs) < 0; });
 }
 
 bool flatten_entry_to_string(const PathEntry &entry, std::string &output) {
@@ -213,6 +215,9 @@ PathHierarchy merge_multi_volume_sources(const std::vector<PathHierarchy> &sourc
   PathHierarchy result = segments.prefix;
   result.reserve(result.size() + 1 + segments.suffix.size());
   result.emplace_back(PathEntry::multi_volume(std::move(parts)));
+  for (const auto &source : sources) {
+    EntryPosition::add_part(result.back(), source[segments.multi_volume_depth]);
+  }
   result.insert(result.end(), segments.suffix.begin(), segments.suffix.end());
   return result;
 }

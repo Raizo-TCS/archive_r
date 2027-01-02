@@ -2,6 +2,7 @@
 // Copyright (c) 2025 archive_r Team
 
 #include "archive_r/traverser.h"
+#include "test_report.h"
 
 #include <iostream>
 #include <string>
@@ -22,8 +23,10 @@ bool expect(bool condition, const char *message) {
 } // namespace
 
 int main() {
-  bool ok = true;
+  test_report::Cases cases;
+  bool &ok = cases.ok;
 
+  cases.start("empty_paths");
   // Empty vector should throw.
   try {
     TraverserOptions opts;
@@ -38,6 +41,7 @@ int main() {
     ok = false;
   }
 
+  cases.start("empty_hierarchy");
   // Vector with an empty hierarchy should throw.
   try {
     TraverserOptions opts;
@@ -54,7 +58,32 @@ int main() {
     ok = false;
   }
 
-  if (!expect(ok, "Traverser invalid-arg tests failed")) {
+  auto rejects_nested_options = [](const std::string &mode, int64_t limit, int64_t cache) {
+    TraverserOptions options;
+    options.nested_read = mode;
+    options.nested_read_limit = limit;
+    options.nested_cache_bytes = cache;
+    try {
+      Traverser t("test_data/deeply_nested.tar.gz", options);
+    } catch (const std::invalid_argument &) {
+      return true;
+    }
+    return false;
+  };
+  cases.start("unknown_mode");
+  ok &= expect(rejects_nested_options("other", 1, 0), "unknown nested mode accepted");
+  cases.start("stream_limit");
+  ok &= expect(rejects_nested_options("stream", 1, 0), "stream accepted a read limit");
+  cases.start("spool_zero");
+  ok &= expect(rejects_nested_options("spool", 0, 0), "spool accepted zero limit");
+  cases.start("replay_negative");
+  ok &= expect(rejects_nested_options("replay", -1, 0), "replay accepted negative limit");
+  cases.start("replay_cache");
+  ok &= expect(rejects_nested_options("replay", 1, 1), "replay accepted cache capacity");
+  cases.start("cache_zero");
+  ok &= expect(rejects_nested_options("cache", 1, 0), "cache accepted zero capacity");
+
+  if (!expect(cases.finish(), "Traverser invalid-arg tests failed")) {
     return 1;
   }
 

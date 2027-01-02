@@ -38,7 +38,7 @@ fi
 
 # Run Ruby Binding Tests
 echo "[mingw] Running Ruby binding tests..."
-python "$timeoutPy" 120 bash -c "./bindings/ruby/run_binding_tests.sh"
+python "$timeoutPy" 120 bash -c "CI=true ./bindings/ruby/run_binding_tests.sh"
 RET=`$?
 if [ `$RET -ne 0 ]; then
     echo "[mingw] Ruby binding tests failed with `$RET"

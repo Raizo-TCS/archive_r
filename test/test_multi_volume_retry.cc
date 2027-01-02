@@ -4,6 +4,7 @@
 #include "archive_r/entry.h"
 #include "archive_r/path_hierarchy_utils.h"
 #include "archive_r/traverser.h"
+#include "test_report.h"
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -32,6 +33,8 @@ int main() {
       return nested_seen;
     };
 
+    test_report::Cases cases;
+    cases.start("incomplete_registration");
     if (traverse_with_limit(1)) {
       std::cerr << "Nested entries appeared despite incomplete multi-volume registration" << std::endl;
       return 1;
@@ -51,11 +54,13 @@ int main() {
       return false;
     };
 
+    cases.start("register_all");
     if (!traverse_register_all()) {
       std::cerr << "Multi-volume retry did not activate even after all parts were registered" << std::endl;
       return 1;
     }
 
+    cases.finish();
     std::cout << "\u2713 Test PASSED: Multi-volume retry requires explicit re-registration" << std::endl;
     return 0;
   } catch (const std::exception &ex) {

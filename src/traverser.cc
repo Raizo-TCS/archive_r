@@ -9,6 +9,7 @@
 #include "archive_stack_orchestrator.h"
 #include "archive_type.h"
 #include "entry_fault_error.h"
+#include "nested_stream.h"
 #include "system_file_stream.h"
 #include <filesystem>
 #include <memory>
@@ -32,6 +33,9 @@ archive_r::ArchiveOption to_archive_option(const TraverserOptions &options) {
   converted.passphrases = options.passphrases;
   converted.formats = options.formats;
   converted.metadata_keys.insert(options.metadata_keys.begin(), options.metadata_keys.end());
+  if (options.nested_read != "stream") {
+    converted.nested = std::make_shared<NestedReadBudget>(options.nested_read, options.nested_read_limit, options.nested_cache_bytes);
+  }
   return converted;
 }
 
@@ -40,6 +44,7 @@ archive_r::ArchiveOption to_archive_option(const TraverserOptions &options) {
 Traverser::Traverser(std::vector<PathHierarchy> paths, TraverserOptions options)
     : _initial_paths(std::move(paths))
     , _options(std::move(options)) {
+  validate_nested_read(_options.nested_read, _options.nested_read_limit, _options.nested_cache_bytes);
   if (_initial_paths.empty()) {
     throw std::invalid_argument("paths cannot be empty");
   }

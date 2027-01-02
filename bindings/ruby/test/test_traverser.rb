@@ -6,6 +6,8 @@ require 'stringio'
 require 'open3'
 require 'rbconfig'
 require 'archive_r'
+require 'rubygems/package'
+require 'tmpdir'
 
 class TestTraverser < Minitest::Test
   DEFAULT_FORMATS = (Archive_r::STANDARD_FORMATS + ['mtree']).freeze
@@ -19,6 +21,23 @@ class TestTraverser < Minitest::Test
     def open_part_io(_hierarchy)
       StringIO.new(@payload.dup)
     end
+  end
+
+  def run
+    result = super
+    if ENV['ARCHIVE_R_CASE_LOG']
+      status = if result.skipped?
+                 'skipped'
+               elsif result.passed?
+                 'passed'
+               else
+                 'failed'
+               end
+      File.open(ENV.fetch('ARCHIVE_R_CASE_LOG'), 'a') do |log|
+        log.puts [status, 'ruby', name].join("\t")
+      end
+    end
+    result
   end
 
   def setup
@@ -48,6 +67,108 @@ class TestTraverser < Minitest::Test
   def teardown
     Archive_r.register_stream_factory(nil)
     Archive_r.on_fault(nil)
+  end
+
+  def test_saved_duplicate_entries
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'outer.tar')
+      File.open(path, 'wb') do |file|
+        Gem::Package::TarWriter.new(file) do |tar|
+          %w[AAAA BBBB].each do |body|
+            tar.add_file_simple('same', 0o644, body.bytesize) { |io| io.write(body) }
+          end
+        end
+      end
+      assert_equal %w[AAAA BBBB], read_saved_duplicates(path)
+    ensure
+      # Release detached readers before Windows removes the temporary archive.
+      GC.start
+    end
+  end
+
+  def read_saved_duplicates(path)
+    saved = []
+    Archive_r::Traverser.new(path, formats: ['tar']).each do |entry|
+      next if entry.depth.zero?
+
+      entry.set_descent(false)
+      saved << entry
+    end
+    saved.map(&:read)
+  end
+
+  def nested_options(mode)
+    { formats: ['tar'], nested_read: mode, nested_read_limit: mode == :stream ? 0 : 1_000_000,
+      nested_cache_bytes: mode == :cache ? 64 : 0 }
+  end
+
+  %i[stream spool replay cache].product([false, true]).each do |mode, resume|
+    define_method("test_read_controls_nested_descent_#{mode}_#{resume}") do
+      children = []
+      siblings = []
+      parents = []
+      Archive_r::Traverser.new(@simple_archive, nested_options(mode)).each do |entry|
+        if entry.depth == 1 && entry.name == 'level1.tar.gz'
+          parents << entry
+          assert_equal "\x1f".b, entry.read(1)
+          entry.set_descent(true) if resume
+        elsif entry.depth > 1
+          assert resume, "unexpected descent for #{mode}"
+          if entry.name == 'deep.txt'
+            children << [entry.depth, entry.read]
+            assert_empty entry.read
+          end
+        elsif entry.depth == 1
+          siblings << entry.name
+        end
+      end
+      assert_equal 1, parents.size
+      assert_equal "\x1f".b, parents.first.read(1)
+      assert_equal(resume ? [[4, "deep content\n"]] : [], children, mode.to_s)
+      assert_equal ['root.txt'], siblings
+    end
+  end
+
+  %i[spool replay cache].each do |mode|
+    define_method("test_nested_split_stream_reopens_after_interruption_#{mode}") do
+      payload = File.binread(@simple_archive)
+      Archive_r.register_stream_factory(lambda { |path| PayloadStream.new(path, payload) })
+      traverser = Archive_r::Traverser.new(@simple_archive, nested_options(mode))
+      saved = []
+      traverser.each do |entry|
+        if entry.name.start_with?('archive.tar.gz.part')
+          entry.set_multi_volume_group('archive.tar.gz')
+        elsif entry.name == 'archive_data.txt'
+          saved << entry
+          break
+        end
+      end
+      assert_equal 1, saved.size, mode.to_s
+      assert_equal 3, saved.first.path_hierarchy[-2].length
+      assert_equal 'Y' * 139, saved.first.read
+      assert_empty saved.first.read
+      assert_equal 1, traverser.each.count { |entry| entry.name == 'deep.txt' }
+    end
+  end
+
+  def test_nested_read_interruption
+    assert_raises(RuntimeError) { Archive_r::Traverser.new(@simple_archive, nested_read: :spool) }
+    options = {nested_read: :spool, nested_read_limit: 8 * 1024 * 1024, formats: ['tar']}
+    GC.start
+    before = Dir.children('/proc/self/fd').length if File.directory?('/proc/self/fd')
+    3.times do
+      result = Archive_r::Traverser.new(@simple_archive, options).each do |entry|
+        break :done if entry.depth >= 2
+      end
+      assert_equal :done, result
+      assert_raises(ArgumentError) do
+        Archive_r::Traverser.new(@simple_archive, options).each do |entry|
+          raise ArgumentError if entry.depth >= 2
+        end
+      end
+    end
+    GC.start
+    assert_operator Dir.children('/proc/self/fd').length, :<=, before if before
   end
 
   def normalized_options(opts = nil)
@@ -325,6 +446,32 @@ class TestTraverser < Minitest::Test
     end
 
     refute_empty nested_entries
+  end
+
+  def test_fault_callback_unwinds_nested_reads
+    failure = ArgumentError.new('interrupted fault handler')
+    options = {nested_read: :spool, nested_read_limit: 1_000_000, formats: ['tar']}
+    Archive_r.on_fault { |_fault| raise failure }
+    before = Dir.children('/proc/self/fd').length if File.directory?('/proc/self/fd')
+    3.times do
+      raised = assert_raises(ArgumentError) { Archive_r.traverse(@broken_archive, **options) { |_| } }
+      assert_same failure, raised
+    end
+    Archive_r.on_fault(nil)
+    assert_operator Dir.children('/proc/self/fd').length, :<=, before if before
+    assert_equal 1, Archive_r.traverse(@broken_archive, **options).count { |entry| entry.name == 'ok.txt' }
+  end
+
+  def test_stream_factory_exception_during_traversal_and_saved_read
+    saved = Archive_r.traverse(@broken_archive, formats: ['tar']).find { |entry| entry.name == 'ok.txt' }
+    failure = ArgumentError.new('interrupted stream factory')
+    Archive_r.register_stream_factory { |_path| raise failure }
+    raised = assert_raises(ArgumentError) { Archive_r.traverse(@broken_archive) { |_| } }
+    assert_same failure, raised
+    assert_same failure, assert_raises(ArgumentError) { saved.read(1) }
+    assert_same failure, assert_raises(ArgumentError) { saved.read }
+    Archive_r.register_stream_factory(nil)
+    assert_equal "outer intact file\n", saved.read
   end
 
   def test_fault_callback_receives_nested_fault

@@ -5,6 +5,7 @@
 #include "archive_r/path_hierarchy.h"
 #include "archive_r/path_hierarchy_utils.h"
 #include "archive_r/traverser.h"
+#include "test_report.h"
 
 #include <filesystem>
 #if !defined(_WIN32)
@@ -345,27 +346,31 @@ int main() {
   const std::vector<std::string> glob_target = { "test_data/stress_test_ultimate.tar.gz.*" };
   const std::vector<std::string> dir_target = { "test_data/" };
 
-  bool success = true;
+  test_report::Cases cases;
+  bool &success = cases.ok;
 
+  cases.start("single");
   const RegressionCheck single_check = run_regression_check(single_target);
   if (!single_check.success_strict()) {
     report_failure("single", single_check);
     success = false;
   }
 
+  cases.start("glob");
   const RegressionCheck glob_check = run_regression_check(glob_target);
   if (!glob_check.success_strict()) {
     report_failure("glob", glob_check);
     success = false;
   }
 
+  cases.start("directory");
   const RegressionCheck dir_check = run_regression_check(dir_target);
   if (!dir_check.success_allow_unresolved_groups()) {
     report_failure("dir", dir_check);
     success = false;
   }
 
-  if (!success) {
+  if (!cases.finish()) {
     std::cerr << "Multi-volume traversal regression detected" << std::endl;
     return 1;
   }

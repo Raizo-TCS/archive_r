@@ -129,6 +129,7 @@ void Archive::close_archive() {
     _ar = nullptr;
   }
   current_entry = nullptr;
+  _header_number = 0;
   current_entryname.clear();
   _current_entry_content_ready = false;
 }
@@ -140,6 +141,18 @@ void Archive::rewind() {
   _at_eof = false;
   open_archive();
   _current_entry_content_ready = false;
+}
+
+void Archive::check_input_failure() {
+  if (_input_failure) {
+    _at_eof = true;
+    _current_entry_content_ready = false;
+    current_entry = nullptr;
+    current_entryname.clear();
+    auto error = std::move(_input_failure);
+    _input_failure = nullptr;
+    std::rethrow_exception(error);
+  }
 }
 
 bool Archive::skip_to_next_header() {
@@ -155,6 +168,7 @@ bool Archive::skip_to_next_header() {
   }
 
   const int r = archive_read_next_header(_ar, &current_entry);
+  check_input_failure();
 
   if (r == ARCHIVE_EOF) {
     _at_eof = true;
@@ -173,6 +187,7 @@ bool Archive::skip_to_next_header() {
     raise_archive_error(message);
   }
 
+  ++_header_number;
   const char *name = archive_entry_pathname(current_entry);
   if (name == nullptr) {
     throw make_entry_fault_error("Failed to retrieve entry pathname (archive_entry_pathname returned null)", {}, 0);
@@ -188,11 +203,27 @@ bool Archive::skip_data() {
   }
 
   int r = archive_read_data_skip(_ar);
+  check_input_failure();
   if (r != ARCHIVE_OK) {
     raise_archive_error(format_archive_error(_ar, "Failed to skip data"));
   }
   _current_entry_content_ready = false;
   return true;
+}
+
+bool Archive::select_header(const std::string &name, size_t number) {
+  if (number == 0) {
+    return skip_to_entry(name);
+  }
+  if (_header_number > number || (_header_number == number && !_current_entry_content_ready)) {
+    rewind();
+  }
+  while (_header_number < number) {
+    if (!skip_to_next_header()) {
+      return false;
+    }
+  }
+  return current_entryname == name;
 }
 
 bool Archive::skip_to_entry(const std::string &entryname) {
@@ -256,6 +287,7 @@ ssize_t Archive::read_current(void *buff, size_t len) {
   }
 
   const ssize_t bytes_read = archive_read_data(_ar, buff, len);
+  check_input_failure();
   if (bytes_read < 0) {
     raise_archive_error(format_archive_error(_ar, "Failed to read data"));
   }

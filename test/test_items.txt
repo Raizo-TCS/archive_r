@@ -1,0 +1,737 @@
+# One section per executable, plus samples and language bindings.
+# A lone main uses the executable exit code. Other items need explicit events.
+# Keep condition names stable. Missing and unregistered results fail verification.
+
+[python]
+test_traverser_creation
+test_traverser_creation_with_path_hierarchy_keyword
+test_iterator_protocol
+test_context_manager
+test_root_entry_exposed
+test_empty_archive_traversal_yields_only_root
+test_invalid_path_hierarchy_rejected
+test_entry_properties
+test_read_controls_nested_descent[mode='stream', resume=False]
+test_read_controls_nested_descent[mode='stream', resume=True]
+test_read_controls_nested_descent[mode='spool', resume=False]
+test_read_controls_nested_descent[mode='spool', resume=True]
+test_read_controls_nested_descent[mode='replay', resume=False]
+test_read_controls_nested_descent[mode='replay', resume=True]
+test_read_controls_nested_descent[mode='cache', resume=False]
+test_read_controls_nested_descent[mode='cache', resume=True]
+test_group_registration_disables_descent
+test_saved_duplicate_entries
+test_duplicate_parents_with_identical_part_names[order='natural']
+test_duplicate_parents_with_identical_part_names[order='given']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=False, seekable=False, mode='stream']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=False, seekable=False, mode='spool']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=False, seekable=False, mode='replay']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=False, seekable=False, mode='cache']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=False, seekable=True, mode='stream']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=False, seekable=True, mode='spool']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=False, seekable=True, mode='replay']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=False, seekable=True, mode='cache']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=True, seekable=False, mode='stream']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=True, seekable=False, mode='spool']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=True, seekable=False, mode='replay']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=True, seekable=False, mode='cache']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=True, seekable=True, mode='stream']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=True, seekable=True, mode='spool']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=True, seekable=True, mode='replay']
+test_nested_format_matrix[outer='tar', inner='tar.gz', split=True, seekable=True, mode='cache']
+test_nested_format_matrix[outer='tar', inner='zip', split=False, seekable=False, mode='stream']
+test_nested_format_matrix[outer='tar', inner='zip', split=False, seekable=False, mode='spool']
+test_nested_format_matrix[outer='tar', inner='zip', split=False, seekable=False, mode='replay']
+test_nested_format_matrix[outer='tar', inner='zip', split=False, seekable=False, mode='cache']
+test_nested_format_matrix[outer='tar', inner='zip', split=False, seekable=True, mode='stream']
+test_nested_format_matrix[outer='tar', inner='zip', split=False, seekable=True, mode='spool']
+test_nested_format_matrix[outer='tar', inner='zip', split=False, seekable=True, mode='replay']
+test_nested_format_matrix[outer='tar', inner='zip', split=False, seekable=True, mode='cache']
+test_nested_format_matrix[outer='tar', inner='zip', split=True, seekable=False, mode='stream']
+test_nested_format_matrix[outer='tar', inner='zip', split=True, seekable=False, mode='spool']
+test_nested_format_matrix[outer='tar', inner='zip', split=True, seekable=False, mode='replay']
+test_nested_format_matrix[outer='tar', inner='zip', split=True, seekable=False, mode='cache']
+test_nested_format_matrix[outer='tar', inner='zip', split=True, seekable=True, mode='stream']
+test_nested_format_matrix[outer='tar', inner='zip', split=True, seekable=True, mode='spool']
+test_nested_format_matrix[outer='tar', inner='zip', split=True, seekable=True, mode='replay']
+test_nested_format_matrix[outer='tar', inner='zip', split=True, seekable=True, mode='cache']
+test_nested_format_matrix[outer='tar', inner='7z', split=False, seekable=False, mode='spool']
+test_nested_format_matrix[outer='tar', inner='7z', split=False, seekable=False, mode='replay']
+test_nested_format_matrix[outer='tar', inner='7z', split=False, seekable=False, mode='cache']
+test_nested_format_matrix[outer='tar', inner='7z', split=False, seekable=True, mode='spool']
+test_nested_format_matrix[outer='tar', inner='7z', split=False, seekable=True, mode='replay']
+test_nested_format_matrix[outer='tar', inner='7z', split=False, seekable=True, mode='cache']
+test_nested_format_matrix[outer='tar', inner='7z', split=True, seekable=False, mode='spool']
+test_nested_format_matrix[outer='tar', inner='7z', split=True, seekable=False, mode='replay']
+test_nested_format_matrix[outer='tar', inner='7z', split=True, seekable=False, mode='cache']
+test_nested_format_matrix[outer='tar', inner='7z', split=True, seekable=True, mode='spool']
+test_nested_format_matrix[outer='tar', inner='7z', split=True, seekable=True, mode='replay']
+test_nested_format_matrix[outer='tar', inner='7z', split=True, seekable=True, mode='cache']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=False, seekable=False, mode='stream']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=False, seekable=False, mode='spool']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=False, seekable=False, mode='replay']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=False, seekable=False, mode='cache']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=False, seekable=True, mode='stream']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=False, seekable=True, mode='spool']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=False, seekable=True, mode='replay']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=False, seekable=True, mode='cache']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=True, seekable=False, mode='stream']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=True, seekable=False, mode='spool']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=True, seekable=False, mode='replay']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=True, seekable=False, mode='cache']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=True, seekable=True, mode='stream']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=True, seekable=True, mode='spool']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=True, seekable=True, mode='replay']
+test_nested_format_matrix[outer='zip', inner='tar.gz', split=True, seekable=True, mode='cache']
+test_nested_format_matrix[outer='zip', inner='zip', split=False, seekable=False, mode='stream']
+test_nested_format_matrix[outer='zip', inner='zip', split=False, seekable=False, mode='spool']
+test_nested_format_matrix[outer='zip', inner='zip', split=False, seekable=False, mode='replay']
+test_nested_format_matrix[outer='zip', inner='zip', split=False, seekable=False, mode='cache']
+test_nested_format_matrix[outer='zip', inner='zip', split=False, seekable=True, mode='stream']
+test_nested_format_matrix[outer='zip', inner='zip', split=False, seekable=True, mode='spool']
+test_nested_format_matrix[outer='zip', inner='zip', split=False, seekable=True, mode='replay']
+test_nested_format_matrix[outer='zip', inner='zip', split=False, seekable=True, mode='cache']
+test_nested_format_matrix[outer='zip', inner='zip', split=True, seekable=False, mode='stream']
+test_nested_format_matrix[outer='zip', inner='zip', split=True, seekable=False, mode='spool']
+test_nested_format_matrix[outer='zip', inner='zip', split=True, seekable=False, mode='replay']
+test_nested_format_matrix[outer='zip', inner='zip', split=True, seekable=False, mode='cache']
+test_nested_format_matrix[outer='zip', inner='zip', split=True, seekable=True, mode='stream']
+test_nested_format_matrix[outer='zip', inner='zip', split=True, seekable=True, mode='spool']
+test_nested_format_matrix[outer='zip', inner='zip', split=True, seekable=True, mode='replay']
+test_nested_format_matrix[outer='zip', inner='zip', split=True, seekable=True, mode='cache']
+test_nested_format_matrix[outer='zip', inner='7z', split=False, seekable=False, mode='spool']
+test_nested_format_matrix[outer='zip', inner='7z', split=False, seekable=False, mode='replay']
+test_nested_format_matrix[outer='zip', inner='7z', split=False, seekable=False, mode='cache']
+test_nested_format_matrix[outer='zip', inner='7z', split=False, seekable=True, mode='spool']
+test_nested_format_matrix[outer='zip', inner='7z', split=False, seekable=True, mode='replay']
+test_nested_format_matrix[outer='zip', inner='7z', split=False, seekable=True, mode='cache']
+test_nested_format_matrix[outer='zip', inner='7z', split=True, seekable=False, mode='spool']
+test_nested_format_matrix[outer='zip', inner='7z', split=True, seekable=False, mode='replay']
+test_nested_format_matrix[outer='zip', inner='7z', split=True, seekable=False, mode='cache']
+test_nested_format_matrix[outer='zip', inner='7z', split=True, seekable=True, mode='spool']
+test_nested_format_matrix[outer='zip', inner='7z', split=True, seekable=True, mode='replay']
+test_nested_format_matrix[outer='zip', inner='7z', split=True, seekable=True, mode='cache']
+test_missing_middle_parts_resume_next_group[outer='tar', mode='spool', seekable=False]
+test_missing_middle_parts_resume_next_group[outer='tar', mode='spool', seekable=True]
+test_missing_middle_parts_resume_next_group[outer='tar', mode='replay', seekable=False]
+test_missing_middle_parts_resume_next_group[outer='tar', mode='replay', seekable=True]
+test_missing_middle_parts_resume_next_group[outer='tar', mode='cache', seekable=False]
+test_missing_middle_parts_resume_next_group[outer='tar', mode='cache', seekable=True]
+test_missing_middle_parts_resume_next_group[outer='zip', mode='spool', seekable=False]
+test_missing_middle_parts_resume_next_group[outer='zip', mode='spool', seekable=True]
+test_missing_middle_parts_resume_next_group[outer='zip', mode='replay', seekable=False]
+test_missing_middle_parts_resume_next_group[outer='zip', mode='replay', seekable=True]
+test_missing_middle_parts_resume_next_group[outer='zip', mode='cache', seekable=False]
+test_missing_middle_parts_resume_next_group[outer='zip', mode='cache', seekable=True]
+test_zip_passphrases[candidates=0]
+test_zip_passphrases[candidates=1]
+test_zip_passphrases[candidates=2]
+test_nested_7z_parts_and_saved_read[mode='spool']
+test_nested_7z_parts_and_saved_read[mode='replay']
+test_nested_7z_parts_and_saved_read[mode='cache']
+test_invalid_last_group_resumes_outer_parent[mode='stream']
+test_invalid_last_group_resumes_outer_parent[mode='spool']
+test_invalid_last_group_resumes_outer_parent[mode='replay']
+test_invalid_last_group_resumes_outer_parent[mode='cache']
+test_budget_is_shared_by_roots_and_reset_per_iteration
+test_saved_read_reports_one_fault_per_failure
+test_entry_read_full_payload
+test_entry_read_with_size_argument
+test_entry_multiple_reads_exhaust_payload
+test_path_hierarchy_component_values
+test_set_descent
+test_entry_repr
+test_list_comprehension
+test_filter_files
+test_traverser_with_options
+test_metadata_selection
+test_metadata_missing_value
+test_stream_factory_lifetime[mode='stream', completion='eof']
+test_stream_factory_lifetime[mode='stream', completion='break']
+test_stream_factory_lifetime[mode='stream', completion='exception']
+test_stream_factory_lifetime[mode='spool', completion='eof']
+test_stream_factory_lifetime[mode='spool', completion='break']
+test_stream_factory_lifetime[mode='spool', completion='exception']
+test_stream_factory_lifetime[mode='replay', completion='eof']
+test_stream_factory_lifetime[mode='replay', completion='break']
+test_stream_factory_lifetime[mode='replay', completion='exception']
+test_stream_factory_lifetime[mode='cache', completion='eof']
+test_stream_factory_lifetime[mode='cache', completion='break']
+test_stream_factory_lifetime[mode='cache', completion='exception']
+test_rejected_stream_factory_lifetime
+test_stream_factory_with_bytes_io
+test_stream_factory_path_override
+test_stream_factory_with_custom_stream_without_seek
+test_stream_factory_multi_volume_custom_stream
+test_stream_factory_requires_callable
+test_stream_factory_seekable_without_rewind
+test_stream_factory_rejects_non_file_like_results
+test_multi_volume_grouping
+test_multi_root_traversal
+test_large_archive_entry_count
+test_fault_callback_receives_nested_fault
+test_nested_read_limits[nested_read='unknown']
+test_nested_read_limits[nested_read='spool']
+test_nested_read_limits[nested_read_limit=1]
+test_nested_read_limits[nested_read='cache', nested_read_limit=1]
+test_nested_read_limits[nested_read='replay', nested_read_limit=-1]
+test_nested_read_limits[mode='spool', limit=32]
+test_nested_read_limits[mode='replay', limit=32]
+test_nested_read_limits[mode='cache', limit=32]
+test_nested_read_limits[saved=True]
+
+[ruby]
+test_saved_duplicate_entries
+test_read_controls_nested_descent_stream_false
+test_read_controls_nested_descent_stream_true
+test_read_controls_nested_descent_spool_false
+test_read_controls_nested_descent_spool_true
+test_read_controls_nested_descent_replay_false
+test_read_controls_nested_descent_replay_true
+test_read_controls_nested_descent_cache_false
+test_read_controls_nested_descent_cache_true
+test_nested_split_stream_reopens_after_interruption_spool
+test_nested_split_stream_reopens_after_interruption_replay
+test_nested_split_stream_reopens_after_interruption_cache
+test_nested_read_interruption
+test_traverser_creation
+test_traverser_open_hierarchy_helper
+test_stream_factory_with_io_object
+test_stream_factory_path_remap
+test_stream_factory_with_custom_stream_without_seek
+test_stream_factory_rejects_plain_io_results
+test_stream_factory_multi_volume_stream_via_custom_class
+test_root_entry_exposed
+test_traverser_open_with_block
+test_archive_r_traverse_with_block_helper
+test_archive_r_traverse_returns_enumerator_without_block
+test_traverser_with_options
+test_metadata_selection
+test_metadata_missing_value
+test_multi_volume_grouping
+test_multi_volume_grouping_with_wildcard
+test_fault_callback_unwinds_nested_reads
+test_stream_factory_exception_during_traversal_and_saved_read
+test_fault_callback_receives_nested_fault
+test_multi_root_traversal
+test_entry_methods
+test_entry_read_full_payload
+test_entry_read_with_length_argument
+test_path_hierarchy_components
+test_enumerable_methods
+test_set_descent
+test_entry_to_s
+test_entry_inspect
+test_archive_r_loader_raises_detailed_load_error_when_extension_missing
+
+[sample]
+multi_volume_test.tar.gz
+nested_with_multi_volume.tar.gz
+deeply_nested.tar.gz
+deeply_nested_multi_volume.tar.gz
+stress_test_ultimate.tar.gz
+
+[test_archive_current_entry_metadata]
+empty_allowed
+utf8
+plain
+no_identity
+subset
+excluded_collections
+absent_optional
+flags
+perm_only
+pathname_only
+empty_utf8
+prefer_utf8
+fallback_path
+no_entry
+empty_keys
+null_path
+zero_ids
+hardlink
+hardlink_fallback
+owner_names
+symlink
+xattr
+digest
+null_current
+specific_keys
+size
+filetype
+
+[test_archive_entry_metadata_branches]
+utf8
+fallback
+missing
+unset
+encryption
+acl_xattr_sparse
+empty_collections
+
+[test_archive_metadata_keys]
+uninitialized
+current
+eof
+rewind
+empty_keys
+all_keys
+
+[test_archive_stack_cursor]
+saved_entry_positions
+read_failure_notification
+nested_input_fault
+nested_rewind_failure/replay
+nested_rewind_failure/cache
+shared_nested_budget
+replay_split_input/replay
+replay_split_input/cache
+replay_short_reads
+cache_wraparound
+spool_limit/0/1
+spool_limit/32767/32766
+spool_limit/32767/32767
+spool_limit/32767/32768
+spool_limit/32768/32767
+spool_limit/32768/32768
+spool_limit/32768/32769
+spool_limit/32769/32768
+spool_limit/32769/32769
+spool_limit/32769/32770
+spool_failure/create
+spool_failure/write
+spool_failure/flush
+spool_failure/initial seek
+spool_failure/seek
+spool_failure/read
+shortened/3
+shortened/5
+cache/8/4
+cache/8/5
+cache/8/13
+cache/1/11
+cache/1/12
+cache/1/13
+nested_traversal/stream
+nested_traversal/spool
+nested_traversal/replay
+nested_traversal/cache
+nested_seek/spool
+nested_seek/replay
+nested_seek/cache
+nested_seek_boundaries/spool
+nested_seek_boundaries/replay
+nested_seek_boundaries/cache
+null_stream
+valid_stream
+null_parent
+read_exception
+skip_exception
+skip_position
+tell_exception
+seek_exception
+no_parent
+source_hierarchy
+rewind
+cursor_flow
+cursor_errors
+ascend
+sibling
+aligned
+reset
+
+[test_archive_type_error_paths]
+null_deleter
+supported
+passphrases
+unsupported
+rar
+skip_before_header
+open_failure
+uninitialized_next
+uninitialized_skip
+uninitialized_read
+no_current
+
+[test_custom_root_stream]
+custom_factory_registration
+default_factory_fallback
+thread_safe_factory_registration
+
+[test_data_source_reader_read]
+read_root_archive_file
+read_root_multi_volume
+read_nested_entry
+empty_path_error
+nonexistent_path_reports_error
+random_access_rewind
+
+[test_data_stream_defaults]
+seek
+tell
+can_seek
+
+[test_descent]
+main
+
+[test_directory_container]
+main
+
+[test_directory_navigation]
+main
+
+[test_entry_fault_paths]
+set_descent
+set_multi_volume_group
+read
+remove_callback
+
+[test_entry_impl_copy_and_faults]
+control_fault
+read_error
+detached_read
+copy
+archived_options
+default_options
+empty_name
+empty_read
+missing_read
+unknown_type
+fallback_conditions
+
+[test_entry_name_and_copy]
+empty_hierarchy
+empty_name
+empty_first
+first_part
+copy
+
+[test_entry_read]
+descent
+locate_deep
+current
+different
+after_traversal
+filesystem
+
+[test_error_handling_step0]
+broken_nested_archive
+missing_multi_volume_part
+injected_stream_error
+stream_archive_open_failure_releases_stream
+archive_entry_stream_missing_part_fault
+nested_fault_callback_propagation
+
+[test_error_utilities_and_orchestrator_paths]
+empty_parts
+message
+empty_detail
+empty_group
+already_split
+duplicate_mark
+ordering
+internal_message
+make_error
+errno
+path_errno
+prefer_detail
+initial
+current_entry
+reset_orchestrator
+copy_assignment
+
+[test_find_and_traverse]
+main
+
+[test_iterator]
+main
+
+[test_metadata_filesystem]
+main
+
+[test_metadata_options]
+basic
+missing_uid
+
+[test_multi_root_traversal]
+main
+
+[test_multi_volume_debug]
+main
+
+[test_multi_volume_entry_persistence]
+main
+
+[test_multi_volume_functionality]
+main
+
+[test_multi_volume_input]
+main
+
+[test_multi_volume_iterator]
+main
+
+[test_multi_volume_ordering]
+given
+natural
+single
+
+[test_multi_volume_retry]
+incomplete_registration
+register_all
+
+[test_multi_volume_stream_base_defaults]
+seek_within_single_part
+size_of_single_part
+
+[test_multi_volume_traversal_regression]
+single
+glob
+directory
+
+[test_nested_root_acceptance]
+root_equivalence
+stream/resume
+stream/stop
+spool/resume
+spool/stop
+replay/resume
+replay/stop
+cache/resume
+cache/stop
+
+[test_oom_operator_new]
+entry_make_shared_throw_edge
+entry_copy_ctor_throw_edge
+entry_depth_empty_hierarchy_branch
+entry_self_assignment_branch
+
+[test_orchestrator_multivolume_skip_to_eof]
+main
+
+[test_path_hierarchy_utils]
+part_positions
+component_at
+volume_helpers
+flatten_and_display
+merge_multi_volume_sources
+sort_hierarchies
+compare_entries_multivolume_size_mismatch
+compare_entries_single_ordering_branches
+compare_hierarchies_size_mismatch_branches
+pathhierarchy_prefix_until_bounds
+
+[test_performance_compare]
+main
+
+[test_root_file_multi_volume]
+main
+
+[test_simple_count]
+main
+
+[test_simple_profiler]
+main
+
+[test_skip_descent]
+main
+
+[test_stress_multi_volume_source]
+total
+depth
+depth/0
+depth/1
+depth/2
+depth/3
+depth/4
+depth/5
+depth/6
+depth/7
+depth/8
+depth/9
+depth/10
+depth/11
+depth/12
+path/extra_archive_1.tar.gz
+path/level1_final.tar.gz
+path/ultimate_multi_1.part001
+path/ultimate_multi_1.part002
+path/level1_final.tar.gz/level2_multi_set.tar.gz
+path/level1_final.tar.gz/root_multipart.part001
+path/level1_final.tar.gz/root_archive_1.tar.gz
+path/level1_final.tar.gz/level2_multi_set.tar.gz/multi_set_1.part001
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz/level4_deep_paths.tar.gz
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz/level4_deep_paths.tar.gz/level5_multi_nest.tar.gz
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz/level4_deep_paths.tar.gz/level5_multi_nest.tar.gz/level6_tiny_parts.tar.gz
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz/level4_deep_paths.tar.gz/level5_multi_nest.tar.gz/level6_tiny_parts.tar.gz/level7_many_archives.tar.gz
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz/level4_deep_paths.tar.gz/level5_multi_nest.tar.gz/level6_tiny_parts.tar.gz/level7_many_archives.tar.gz/level8_big_parts.tar.gz
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz/level4_deep_paths.tar.gz/level5_multi_nest.tar.gz/level6_tiny_parts.tar.gz/level7_many_archives.tar.gz/level8_big_parts.tar.gz/level9_container.tar.gz
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz/level4_deep_paths.tar.gz/level5_multi_nest.tar.gz/level6_tiny_parts.tar.gz/level7_many_archives.tar.gz/level8_big_parts.tar.gz/level9_container.tar.gz/level10_archive.tar.gz
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz/level4_deep_paths.tar.gz/level5_multi_nest.tar.gz/level6_tiny_parts.tar.gz/level7_many_archives.tar.gz/level8_big_parts.tar.gz/level9_container.tar.gz/level10_archive.tar.gz/deep_file_001.txt
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz/level4_deep_paths.tar.gz/deep_dirs.tar.gz/very/long/directory/path/structure/that/goes/deep/into/filesystem/deep_nested.tar.gz
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz/level4_deep_paths.tar.gz/deep_dirs.tar.gz/very/long/directory/path/structure/that/goes/deep/into/filesystem/deep_multi.part001
+path/level1_final.tar.gz/level2_multi_set.tar.gz/level3_alternating.tar.gz/level4_deep_paths.tar.gz/deep_dirs.tar.gz/very/long/directory/path/structure/that/goes/deep/into/filesystem/deep_multi.part002
+path/level1_final.tar.gz/level2_multi_set.tar.gz/deep_path_2.tar.gz/another/deep/path/to/test/traversal/capabilities/path_multi.part001
+path/level1_final.tar.gz/level2_multi_set.tar.gz/deep_path_2.tar.gz/another/deep/path/to/test/traversal/capabilities/path_multi.part002
+expanded/ultimate_multi_1
+expanded/ultimate_multi_2
+expanded/ultimate_multi_3
+expanded/level1_final.tar.gz/root_multipart
+expanded/level1_final.tar.gz/level2_multi_set.tar.gz/multi_set_1
+expanded/level1_final.tar.gz/level2_multi_set.tar.gz/multi_set_2
+expanded/level1_final.tar.gz/level2_multi_set.tar.gz/multi_set_3
+expanded/level1_final.tar.gz/level2_multi_set.tar.gz/multi_set_4
+expanded/level1_final.tar.gz/level2_multi_set.tar.gz/multi_set_5
+
+[test_stress_ultimate_verification]
+Total entries
+Maximum depth
+All depths 1-12 present
+Level 10 file: deep_file_001.txt
+Level 10 file: deep_file_002.txt
+Level 10 file: deep_file_003.txt
+Archive: level1_final.tar.gz
+Archive: level2_multi_set.tar.gz
+Archive: level3_alternating.tar.gz
+Archive: level4_deep_paths.tar.gz
+Archive: level5_multi_nest.tar.gz
+Archive: level6_tiny_parts.tar.gz
+Archive: level7_many_archives.tar.gz
+Archive: level8_big_parts.tar.gz
+Archive: level9_container.tar.gz
+Archive: level10_archive.tar.gz
+Extra archive 1
+Extra archive 2
+Extra archive 3
+Extra archive 4
+Extra archive 5
+Extra archive 6
+Extra archive 7
+Extra archive 8
+Level 7 archive 1
+Level 7 archive 2
+Level 7 archive 3
+Level 7 archive 4
+Level 7 archive 5
+Level 7 archive 6
+Level 7 archive 7
+Level 7 archive 8
+Level 7 archive 9
+Level 7 archive 10
+Level 7 archive 11
+Level 7 archive 12
+Multipart: alternating_multi_1
+Multipart: alternating_multi_2
+Multipart: deep_multi
+Multipart: extra_multi
+Multipart: large_multi
+Multipart: multi_set_1
+Multipart: multi_set_2
+Multipart: multi_set_3
+Multipart: multi_set_4
+Multipart: multi_set_5
+Multipart: multi_small
+Multipart: nested_multi
+Multipart: path_multi
+Multipart: root_multipart
+Multipart: tiny_parts
+Multipart: ultimate_multi_1
+Multipart: ultimate_multi_2
+Multipart: ultimate_multi_3
+Deep path: very/long/directory/path/structure/that/goes/deep/into/filesystem
+Deep path: another/deep/path/to/test/traversal/capabilities
+Deep path file: deeply_nested_file.txt
+Deep path file: deep_nested.tar.gz
+Deep path file: deep_multi.part001
+Deep path file: deep_multi.part002
+Deep path file: path_archive.tar.gz
+Deep path file: path_multi.part001
+Deep path file: path_multi.part002
+Deep path file: path_regular.txt
+Deep path file: path_content.txt
+Alternating archive: regular_archive_1.tar.gz
+Alternating archive: regular_archive_2.tar.gz
+Root archive: root_archive_1.tar.gz
+Root archive: root_archive_2.tar.gz
+Complete 10-level nesting chain
+Multipart content: large_content_1.txt
+Multipart content: l9_multipart_content_1.txt
+Multipart content: small_part_content.txt
+Multipart content: l5_data_1.txt
+Multipart content: l5_extra.txt
+Multipart content: deep_content_1.txt
+Multipart content: path_content.txt
+Multipart content: root_multi_content.txt
+Multipart content: ultimate_multi_1.txt
+Multipart content: ultimate_multi_2.txt
+Multipart content: ultimate_multi_3.txt
+Archive content: extra_file_1.txt
+Archive content: extra_file_8.txt
+Archive content: file_01_a.txt
+Archive content: file_12_a.txt
+Archive content: l9_file_a.txt
+Archive content: regular_1.txt
+Archive content: regular_2.txt
+Archive content: root_file_1.txt
+Archive content: root_file_2.txt
+
+[test_system_file_stream_io]
+empty_hierarchy
+file
+missing
+seek_bounds
+split
+missing_part
+directory
+
+[test_system_file_stream_metadata]
+empty_hierarchy
+non_single
+file
+gid
+uname
+gname
+empty_keys
+unknown_keys
+filetype
+directory
+empty_file
+missing
+split
+symlink
+
+[test_threaded_traverser]
+parallel_traversal
+parallel/stream
+parallel/spool
+parallel/replay
+parallel/cache
+
+[test_traverser_format_samples]
+ar
+cpio
+
+[test_traverser_invalid_args]
+empty_paths
+empty_hierarchy
+unknown_mode
+stream_limit
+spool_zero
+replay_negative
+replay_cache
+cache_zero
+
+[test_traverser_iterator_semantics]
+end_dereference
+moved_from
+self
+end_increment
+move_assignment
+no_recursion
+
+[test_traverser_pending_multi_volume_fault]
+main
+
+[test_traverser_unsupported_format]
+main

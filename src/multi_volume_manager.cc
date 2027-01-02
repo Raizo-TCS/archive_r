@@ -5,6 +5,7 @@
 
 #include "archive_r/path_hierarchy_utils.h"
 
+#include "entry_position.h"
 #include <algorithm>
 #include <utility>
 
@@ -52,7 +53,7 @@ void MultiVolumeManager::mark_entry_as_multi_volume(const PathHierarchy &entry_p
 
   MultiVolumeGroup &target = get_or_create_multi_volume_group(parent_hierarchy(entry_path), base_name, ordering);
   auto &parts = target.parts;
-  const bool exists = std::any_of(parts.begin(), parts.end(), [&](const PathHierarchy &existing) { return hierarchies_equal(existing, entry_path); });
+  const bool exists = std::any_of(parts.begin(), parts.end(), [&](const PathHierarchy &existing) { return EntryPosition::same(existing, entry_path); });
   if (!exists) {
     parts.push_back(entry_path);
   }

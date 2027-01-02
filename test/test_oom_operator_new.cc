@@ -4,6 +4,7 @@
 #include "archive_r/entry.h"
 #include "archive_r/path_hierarchy.h"
 #include "archive_r/path_hierarchy_utils.h"
+#include "test_report.h"
 
 #include "archive_stack_orchestrator.h"
 
@@ -301,15 +302,17 @@ int main() {
   bool ok = true;
 
 #if !defined(_WIN32)
-  ok = expect(exercise_entry_make_shared_throw_edge(), "Expected std::bad_alloc during Entry::read() under OOM injection") && ok;
-  ok = expect(exercise_entry_copy_ctor_throw_edge(), "Expected std::bad_alloc during Entry copy construction under OOM injection") && ok;
+  ok = expect(test_report::record("entry_make_shared_throw_edge", exercise_entry_make_shared_throw_edge()), "Expected std::bad_alloc during Entry::read() under OOM injection") && ok;
+  ok = expect(test_report::record("entry_copy_ctor_throw_edge", exercise_entry_copy_ctor_throw_edge()), "Expected std::bad_alloc during Entry copy construction under OOM injection") && ok;
 #else
   // On Windows, overriding global operator new in the test executable does not
   // reliably intercept allocations performed inside a DLL/extension module.
   // Skip OOM injection expectations here and keep the remaining coverage.
+  test_report::skip("entry_make_shared_throw_edge");
+  test_report::skip("entry_copy_ctor_throw_edge");
 #endif
-  ok = expect(exercise_entry_depth_empty_hierarchy_branch(), "Expected Entry::depth() == 0 for empty hierarchy") && ok;
-  ok = expect(exercise_entry_self_assignment_branch(), "Expected Entry self-assignment and non-self assignment to work") && ok;
+  ok = expect(test_report::record("entry_depth_empty_hierarchy_branch", exercise_entry_depth_empty_hierarchy_branch()), "Expected Entry::depth() == 0 for empty hierarchy") && ok;
+  ok = expect(test_report::record("entry_self_assignment_branch", exercise_entry_self_assignment_branch()), "Expected Entry self-assignment and non-self assignment to work") && ok;
 
   if (!ok) {
     return 1;

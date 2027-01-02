@@ -3,6 +3,7 @@
 
 #include "archive_r/path_hierarchy.h"
 
+#include "entry_position.h"
 #include <string>
 #include <utility>
 #include <vector>
@@ -88,6 +89,32 @@ bool entries_equal_impl(const PathEntry &lhs, const PathEntry &rhs) { return com
 bool hierarchies_equal_impl(const PathHierarchy &lhs, const PathHierarchy &rhs) { return compare_hierarchies_impl(lhs, rhs) == 0; }
 
 } // namespace
+
+size_t EntryPosition::number(const PathEntry &entry) { return entry._header_number; }
+
+void EntryPosition::record(PathEntry &entry, size_t number) { entry._header_number = number; }
+
+void EntryPosition::add_part(PathEntry &group, const PathEntry &part) { group._part_numbers.push_back(number(part)); }
+
+void EntryPosition::select(PathEntry &part, const PathEntry &group, size_t index) {
+  if (group.is_single()) {
+    record(part, number(group));
+  } else if (index < group._part_numbers.size()) {
+    record(part, group._part_numbers[index]);
+  }
+}
+
+bool EntryPosition::same(const PathHierarchy &a, const PathHierarchy &b) {
+  if (!hierarchies_equal(a, b)) {
+    return false;
+  }
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (number(a[i]) != number(b[i]) || a[i]._part_numbers != b[i]._part_numbers) {
+      return false;
+    }
+  }
+  return true;
+}
 
 int compare_entries(const PathEntry &lhs, const PathEntry &rhs) { return compare_entries_impl(lhs, rhs); }
 

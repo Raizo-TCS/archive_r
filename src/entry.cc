@@ -22,7 +22,6 @@ namespace archive_r {
 // Entry::Impl Implementation
 // ============================================================================
 
-// Unified constructor - receives metadata directly
 // Copy constructor - cached orchestrator is NOT copied (will be recreated on first read)
 Entry::Impl::Impl(const Impl &other)
     : _path_hierarchy(other._path_hierarchy)
@@ -34,7 +33,6 @@ Entry::Impl::Impl(const Impl &other)
     , _shares_traverser_orchestrator(false)
     , _archive_options(other._archive_options) {}
 
-// Copy assignment operator
 Entry::Impl::Impl(const PathHierarchy &hierarchy, std::shared_ptr<ArchiveStackOrchestrator> data_source_orchestrator, bool default_descent)
     : _path_hierarchy(hierarchy)
     , _size(0)
@@ -154,23 +152,21 @@ std::shared_ptr<ArchiveStackOrchestrator> Entry::Impl::ensure_orchestrator() {
   }
 
   ArchiveOption opts = _archive_options.value_or(ArchiveOption{});
-  _orchestrator = std::make_shared<ArchiveStackOrchestrator>(opts);
-  if (!_orchestrator->synchronize_to_hierarchy(_path_hierarchy)) {
-    _orchestrator.reset();
+  auto candidate = std::make_shared<ArchiveStackOrchestrator>(opts);
+  if (!candidate->synchronize_to_hierarchy(_path_hierarchy)) {
     return nullptr;
   }
+  _orchestrator = std::move(candidate);
   _shares_traverser_orchestrator = false;
   return _orchestrator;
 }
 
 ssize_t Entry::Impl::read(void *buffer, size_t length) {
   if (!ensure_orchestrator()) {
-    emit_fault("Failed to initialize ArchiveStackOrchestrator");
     return -1;
   }
   const ssize_t bytes_read = _orchestrator->read_head(buffer, length);
   if (bytes_read < 0) {
-    emit_fault("Failed to read entry content");
     return -1;
   }
 

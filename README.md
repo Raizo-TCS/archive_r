@@ -13,7 +13,7 @@
 ## Overview
 
 archive_r is a libarchive-based library for processing many archive formats.
-It streams entry data directly from the source to recursively read nested archives without extracting to temporary files or loading large in-memory buffers.
+By default, it streams entry data directly from the source to recursively read nested archives without extracting to temporary files or loading large in-memory buffers.
 
 ### Key Features
 
@@ -71,6 +71,43 @@ Build artifacts will be generated under `archive_r/build/`.
 ---
 
 ## Basic Usage Examples
+
+### Nested archive reads
+
+The default `stream` mode keeps nested reads sequential. Some formats, including
+some 7z archives, require seeking. Select one of the following modes to provide
+seeking when descending into a nested entry or a registered group of parts.
+
+| `nested_read` | How the child is opened |
+| --- | --- |
+| `spool` | Copy the entire child to a temporary file. This explicitly allows writing potentially sensitive data to local storage. The file is removed on close. |
+| `replay` | Rewind and read the source again as needed, without a temporary file. |
+| `cache` | Retain recent bytes in memory and replay older ranges. Set a positive `nested_cache_bytes` per open child. |
+
+Set a positive `nested_read_limit` in bytes for these three modes. The limit
+counts cumulative child input across one iteration, including skipped and
+replayed bytes, nested levels and reads of saved entries. A one-byte probe
+can check for EOF at the limit. Exceeding the limit reports a fault.
+Leave both limits at zero for `stream` and the cache limit at zero outside
+`cache`. These limits do not bound total decompression work or process memory.
+
+The mode applies to every attempted descent into a non-seekable child.
+Disable descent for known leaf files to avoid unnecessary work. Root streams
+keep their original capabilities. The setting does not add seek to entry reads.
+Saved entries use header positions and names to distinguish duplicates.
+Keep the input and header order unchanged and ensure the source can be reopened
+for detached reads and rewound for replay.
+
+```cpp
+archive_r::TraverserOptions options;
+options.nested_read = "cache";
+options.nested_read_limit = 256LL * 1024 * 1024;
+options.nested_cache_bytes = 1024 * 1024;
+archive_r::Traverser archives("backup.tar", options);
+```
+
+Rebuild C++ clients and native bindings together with the core library.
+The layouts of `TraverserOptions` and `PathEntry` have changed.
 
 ### C++ Iterator API
 
@@ -464,11 +501,28 @@ This design allows processing valid entries even when some are corrupted.
 
 ```bash
 cd archive_r
-./run_tests.sh                # core tests
+./run_tests.sh                # core tests and examples
+./run_tests.sh --all          # include the Ruby gem and local Python extension
 ./bindings/ruby/run_binding_tests.sh
 ./bindings/python/run_binding_tests.sh
 ```
-Core tests run via `run_tests.sh`; Ruby/Python binding suites live in the dedicated scripts under `bindings/` (these scripts are also called from CI).
+The runner uses Python 3 and its standard library for reporting. The default
+run writes `build/logs/core-items.csv`. A full run requires both bindings and
+writes `build/logs/test-items.csv`. Each row identifies a suite, item and
+status (`passed`, `failed`, `skipped` or `not_run`). Repeated operations
+within a single case count once. The reporting tool's own tests run separately.
+
+Register each case in [test/test_items.txt](test/test_items.txt). Use a lone
+`main` for a single C++ case, or report individual results with
+[test/test_report.h](test/test_report.h). For bindings, use named Minitest
+methods or unittest methods and subtests. Update the plan when adding or
+renaming cases. Missing, duplicate and unexpected results fail the run.
+
+CI reports the components selected for each job and uploads the item CSV
+with its logs. To reproduce the combined report for an existing set of logs,
+run `python3 test/report_items.py core ruby python`. This reads the last log
+for each selected component. The installed wheel and the local extension
+both write the Python log, so only the most recent Python run is counted.
 
 ---
 

@@ -4,6 +4,7 @@
 #include "archive_r/entry.h"
 #include "archive_r/path_hierarchy_utils.h"
 #include "archive_r/traverser.h"
+#include "test_report.h"
 #include <iostream>
 #include <string>
 #include <variant>
@@ -113,12 +114,16 @@ int main(int argc, char *argv[]) {
   const std::string missing_uid_archive = argv[2];
 
   try {
+    test_report::Cases cases;
+    cases.start("basic");
     if (!check_archive(metadata_archive, { "pathname", "size" }, false)) {
       return 1;
     }
+    cases.start("missing_uid");
     if (!check_archive(missing_uid_archive, { "pathname", "size", "uid" }, true)) {
       return 1;
     }
+    cases.finish();
   } catch (const std::exception &ex) {
     std::cerr << "Traversal failed: " << ex.what() << std::endl;
     return 1;

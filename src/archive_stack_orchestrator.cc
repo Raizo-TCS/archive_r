@@ -121,11 +121,17 @@ bool ArchiveStackOrchestrator::synchronize_to_hierarchy(const PathHierarchy &pat
 
 ssize_t ArchiveStackOrchestrator::read_head(void *buff, size_t len) {
   try {
-    return _head.read(buff, len);
+    const auto count = _head.read(buff, len);
+    if (count >= 0) {
+      return count;
+    }
   } catch (const EntryFaultError &error) {
     dispatch_fault(error.fault());
+    return -1;
   }
 
+  // A custom stream can signal failure without throwing an EntryFaultError.
+  dispatch_fault(EntryFault{ {}, "Failed to read entry content", 0 });
   return -1;
 }
 
@@ -134,15 +140,28 @@ void ArchiveStackOrchestrator::mark_entry_as_multi_volume(const PathHierarchy &e
 }
 
 bool ArchiveStackOrchestrator::descend_pending_multi_volumes() {
-  const PathHierarchy current_hierarchy = (depth() == 0) ? PathHierarchy{} : _head.current_entry_hierarchy();
-  PathHierarchy multi_volume_target;
-  if (!_multi_volume_manager.pop_multi_volume_group(current_hierarchy, multi_volume_target)) {
-    return false;
+  const PathHierarchy parent = depth() == 0 ? PathHierarchy{} : _head.current_entry_hierarchy();
+  PathHierarchy target;
+  bool failed = false;
+  while (_multi_volume_manager.pop_multi_volume_group(parent, target)) {
+    try {
+      _head.synchronize_to_hierarchy(target);
+      _head.descend();
+      return true;
+    } catch (const EntryFaultError &error) {
+      auto fault = error.fault();
+      if (fault.hierarchy.empty()) {
+        fault.hierarchy = target;
+      }
+      dispatch_fault(std::move(fault));
+      failed = true;
+    }
   }
-
-  _head.synchronize_to_hierarchy(multi_volume_target);
-  _head.descend();
-  return true;
+  // Preparing a group may have moved the parent away from its original EOF.
+  if (failed && current_archive()) {
+    current_archive()->skip_to_eof();
+  }
+  return false;
 }
 
 void ArchiveStackOrchestrator::open_root_hierarchy(const PathHierarchy &root_hierarchy) {

@@ -23,7 +23,7 @@ namespace archive_r {
 
 class StreamArchive : public Archive {
 public:
-  explicit StreamArchive(std::shared_ptr<IDataStream> stream, ArchiveOption options = {});
+  explicit StreamArchive(std::shared_ptr<IDataStream> stream, ArchiveOption options = {}, std::shared_ptr<StreamArchive> parent = nullptr);
 
   ~StreamArchive() override;
 
@@ -42,6 +42,7 @@ private:
 
   static constexpr size_t BUFFER_SIZE = 65536;
   std::shared_ptr<IDataStream> _stream;
+  std::shared_ptr<StreamArchive> _parent;
   std::array<char, BUFFER_SIZE> _buffer;
   ArchiveOption _options;
 };
@@ -55,7 +56,6 @@ public:
   EntryPayloadStream(std::shared_ptr<StreamArchive> parent_archive, PathHierarchy logical_path);
   ~EntryPayloadStream() override;
 
-  std::shared_ptr<StreamArchive> parent_archive() const;
   void rewind() override;
 
 private:

@@ -33,6 +33,7 @@
 #include "archive_r/path_hierarchy_utils.h"
 #include "archive_r/traverser.h"
 #include "multi_volume_utils.h"
+#include "test_report.h"
 #include <algorithm>
 #include <archive_entry.h>
 #include <cstdlib>
@@ -352,6 +353,7 @@ bool validate_entries(const ValidationCollector &collector) {
   std::cout << "Expected entries: " << EXPECTED_TOTAL_ENTRIES << std::endl;
   std::cout << "Actual entries:   " << collector.total_entries << std::endl;
 
+  test_report::record("total", collector.total_entries == EXPECTED_TOTAL_ENTRIES);
   if (collector.total_entries != EXPECTED_TOTAL_ENTRIES) {
     std::cerr << "✗ FAILED: Entry count mismatch!" << std::endl;
     return false;
@@ -365,6 +367,7 @@ bool validate_depth(const ValidationCollector &collector) {
   std::cout << "Expected max depth: " << EXPECTED_MAX_DEPTH << std::endl;
   std::cout << "Actual max depth:   " << collector.max_depth << std::endl;
 
+  test_report::record("depth", collector.max_depth == EXPECTED_MAX_DEPTH);
   if (collector.max_depth != EXPECTED_MAX_DEPTH) {
     std::cerr << "✗ FAILED: Max depth mismatch!" << std::endl;
     return false;
@@ -389,6 +392,7 @@ bool validate_depth_distribution(const ValidationCollector &collector) {
 
     std::cout << "Depth " << depth << ": expected=" << expected_count << ", actual=" << actual_count;
 
+    test_report::record("depth/" + std::to_string(depth), actual_count == expected_count);
     if (actual_count != expected_count) {
       std::cout << " ✗ MISMATCH" << std::endl;
       all_match = false;
@@ -413,6 +417,7 @@ bool validate_critical_paths(const ValidationCollector &collector) {
   int missing_count = 0;
 
   for (const auto &pair : collector.found_critical_paths) {
+    test_report::record("path/" + pair.first, pair.second);
     if (pair.second) {
       found_count++;
     } else {
@@ -471,6 +476,7 @@ bool validate_multi_volume_expansion(const ValidationCollector &collector) {
       }
     }
 
+    test_report::record("expanded/" + base, part001_found && expansion_found);
     if (part001_found && expansion_found) {
       std::cout << "✓ " << base << " - expanded properly" << std::endl;
       validated_multi_volume_sets++;

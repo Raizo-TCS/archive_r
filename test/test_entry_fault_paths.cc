@@ -4,6 +4,7 @@
 #include "archive_r/entry.h"
 #include "archive_r/entry_fault.h"
 #include "archive_r/path_hierarchy.h"
+#include "test_report.h"
 
 #include <iostream>
 #include <string>
@@ -24,7 +25,8 @@ bool expect(bool condition, const std::string &message) {
 } // namespace
 
 int main() {
-  bool ok = true;
+  test_report::Cases cases;
+  bool &ok = cases.ok;
   std::vector<EntryFault> faults;
 
   register_fault_callback([&faults](const EntryFault &fault) { faults.push_back(fault); });
@@ -34,6 +36,7 @@ int main() {
 
   auto entry = Entry::create(hierarchy, nullptr, true);
 
+  cases.start("set_descent");
   faults.clear();
   entry->set_descent(false);
   ok = expect(!faults.empty(), "Expected fault for set_descent on non-traverser Entry") && ok;
@@ -41,6 +44,7 @@ int main() {
     ok = expect(faults.back().message.find("set_descent") != std::string::npos, "Expected set_descent fault message") && ok;
   }
 
+  cases.start("set_multi_volume_group");
   faults.clear();
   entry->set_multi_volume_group("base_name");
   ok = expect(!faults.empty(), "Expected fault for set_multi_volume_group on non-traverser Entry") && ok;
@@ -48,6 +52,7 @@ int main() {
     ok = expect(faults.back().message.find("set_multi_volume_group") != std::string::npos, "Expected set_multi_volume_group fault message") && ok;
   }
 
+  cases.start("read");
   faults.clear();
   char buffer[16];
   const ssize_t rc = entry->read(buffer, sizeof(buffer));
@@ -57,13 +62,14 @@ int main() {
     ok = expect(!faults.back().message.empty(), "Expected read() fault message to be non-empty") && ok;
   }
 
+  cases.start("remove_callback");
   // Exercise dispatch path where callback object exists but is empty (short-circuit second operand false).
   faults.clear();
   register_fault_callback(FaultCallback{});
   dispatch_registered_fault(EntryFault{});
   ok = expect(faults.empty(), "Expected no fault callback invocation after clearing callback") && ok;
 
-  if (!ok) {
+  if (!cases.finish()) {
     return 1;
   }
 

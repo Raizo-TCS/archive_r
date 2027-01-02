@@ -3,6 +3,7 @@
 
 #include "archive_r/entry.h"
 #include "archive_r/traverser.h"
+#include "test_report.h"
 #include <cctype>
 #include <iostream>
 #include <map>
@@ -93,6 +94,7 @@ int main(int argc, char *argv[]) {
     if (groups.empty()) {
       std::cout << "  No multi-volume files found." << std::endl;
       std::cout << "\n✓ TEST PASSED (no multipart files to test)" << std::endl;
+      test_report::skip("main");
       return 0;
     }
 

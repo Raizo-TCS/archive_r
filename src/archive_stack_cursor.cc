@@ -4,7 +4,10 @@
 #include "archive_stack_cursor.h"
 
 #include "archive_r/path_hierarchy_utils.h"
+#include "entry_position.h"
+#include "nested_stream.h"
 #include "system_file_stream.h"
+#include <cerrno>
 #include <exception>
 #include <memory>
 #include <stdexcept>
@@ -23,9 +26,10 @@ namespace {
 // StreamArchive Implementation
 // ============================================================================
 
-StreamArchive::StreamArchive(std::shared_ptr<IDataStream> stream, ArchiveOption options)
+StreamArchive::StreamArchive(std::shared_ptr<IDataStream> stream, ArchiveOption options, std::shared_ptr<StreamArchive> parent)
     : Archive()
     , _stream(std::move(stream))
+    , _parent(std::move(parent))
     , _options(std::move(options)) {
   if (!_stream) {
     throw std::invalid_argument("StreamArchive requires a valid data stream");
@@ -34,7 +38,7 @@ StreamArchive::StreamArchive(std::shared_ptr<IDataStream> stream, ArchiveOption 
   open_archive();
 }
 
-StreamArchive::~StreamArchive() = default;
+StreamArchive::~StreamArchive() { close_archive(); }
 
 void StreamArchive::open_archive() {
   archive_ptr ar = new_read_archive_common(_options.passphrases, _options.formats, [this](struct archive *ar) -> int {
@@ -44,7 +48,9 @@ void StreamArchive::open_archive() {
       archive_read_set_skip_callback(ar, skip_callback_bridge);
       archive_read_set_seek_callback(ar, seek_callback_bridge);
     }
-    return archive_read_open1(ar);
+    const int result = archive_read_open1(ar);
+    check_input_failure();
+    return result;
   });
 
   _ar = ar.release();
@@ -60,10 +66,7 @@ void StreamArchive::rewind() {
 
 PathHierarchy StreamArchive::source_hierarchy() const { return _stream->source_hierarchy(); }
 
-std::shared_ptr<StreamArchive> StreamArchive::parent_archive() const {
-  auto entry_stream = std::dynamic_pointer_cast<EntryPayloadStream>(_stream);
-  return entry_stream ? entry_stream->parent_archive() : nullptr;
-}
+std::shared_ptr<StreamArchive> StreamArchive::parent_archive() const { return _parent; }
 
 la_ssize_t StreamArchive::read_callback_bridge(struct archive *a, void *client_data, const void **buff) {
   auto *archive = static_cast<StreamArchive *>(client_data);
@@ -71,7 +74,11 @@ la_ssize_t StreamArchive::read_callback_bridge(struct archive *a, void *client_d
   ssize_t bytes_read = 0;
   try {
     bytes_read = archive->_stream->read(archive->_buffer.data(), archive->_buffer.size());
-  } catch (const std::exception &) {
+  } catch (const EntryFaultError &) {
+    archive->_input_failure = std::current_exception();
+    return ARCHIVE_FATAL;
+  } catch (const std::exception &error) {
+    archive_set_error(a, EIO, "%s", error.what());
     return -1;
   }
   if (bytes_read < 0) {
@@ -87,7 +94,11 @@ la_int64_t StreamArchive::seek_callback_bridge(struct archive *a, void *client_d
   auto *archive = static_cast<StreamArchive *>(client_data);
   try {
     return archive->_stream->seek(request, whence);
-  } catch (const std::exception &) {
+  } catch (const EntryFaultError &) {
+    archive->_input_failure = std::current_exception();
+    return ARCHIVE_FATAL;
+  } catch (const std::exception &error) {
+    archive_set_error(a, EIO, "%s", error.what());
     return -1;
   }
 }
@@ -107,7 +118,11 @@ la_int64_t StreamArchive::skip_callback_bridge(struct archive *a, void *client_d
     if (result >= 0) {
       return result - current;
     }
-  } catch (const std::exception &) {
+  } catch (const EntryFaultError &) {
+    archive->_input_failure = std::current_exception();
+    return ARCHIVE_FATAL;
+  } catch (const std::exception &error) {
+    archive_set_error(a, EIO, "%s", error.what());
     return 0;
   }
   return 0;
@@ -127,22 +142,14 @@ EntryPayloadStream::EntryPayloadStream(std::shared_ptr<StreamArchive> parent_arc
 
 EntryPayloadStream::~EntryPayloadStream() { deactivate_active_part(); }
 
-std::shared_ptr<StreamArchive> EntryPayloadStream::parent_archive() const { return _parent_archive; }
-
 void EntryPayloadStream::rewind() {
   MultiVolumeStreamBase::rewind();
-  const PathHierarchy first_part = pathhierarchy_select_single_part(_logical_path, 0);
-  const std::string entry_name = first_part.back().single_value();
-
-  if (!_parent_archive->skip_to_entry(entry_name)) {
-    throw_entry_fault("Parent archive does not contain requested stream part", first_part);
-  }
-  // leave parent positioned at the beginning of the first part so subsequent reads start cleanly
+  open_single_part(pathhierarchy_select_single_part(_logical_path, 0));
 }
 
 void EntryPayloadStream::open_single_part(const PathHierarchy &single_part) {
   const std::string entry_name = single_part.back().single_value();
-  if (!_parent_archive->skip_to_entry(entry_name)) {
+  if (!_parent_archive->select_header(entry_name, EntryPosition::number(single_part.back()))) {
     throw_entry_fault("Parent archive does not contain requested stream part", single_part);
   }
 }
@@ -183,8 +190,10 @@ bool ArchiveStackCursor::descend() {
     }
   }
 
-  PathHierarchy dummy_hierarchy = stream->source_hierarchy();
-  auto archive_ptr = std::make_shared<StreamArchive>(std::move(stream), options_snapshot);
+  if (_current_archive && options_snapshot.nested && !stream->can_seek()) {
+    stream = make_nested_stream(std::move(stream), options_snapshot.nested);
+  }
+  auto archive_ptr = std::make_shared<StreamArchive>(std::move(stream), options_snapshot, _current_archive);
   _current_archive = archive_ptr;
   _current_stream = nullptr;
   return true;
@@ -229,7 +238,7 @@ bool ArchiveStackCursor::synchronize_to_hierarchy(const PathHierarchy &target_hi
   // 1. Ascend until we find a common ancestor
   while (depth() > 0) {
     auto current_h = _current_archive->source_hierarchy();
-    if (current_h.size() <= target_hierarchy.size() && hierarchies_equal(current_h, pathhierarchy_prefix_until(target_hierarchy, current_h.size() - 1))) {
+    if (current_h.size() <= target_hierarchy.size() && EntryPosition::same(current_h, pathhierarchy_prefix_until(target_hierarchy, current_h.size() - 1))) {
       break;
     }
     ascend();
@@ -239,7 +248,7 @@ bool ArchiveStackCursor::synchronize_to_hierarchy(const PathHierarchy &target_hi
   for (size_t d = depth(); d < target_hierarchy.size(); ++d) {
     auto prefix = pathhierarchy_prefix_until(target_hierarchy, d);
 
-    if (!_current_stream || !hierarchies_equal(_current_stream->source_hierarchy(), prefix)) {
+    if (!_current_stream || !EntryPosition::same(_current_stream->source_hierarchy(), prefix)) {
       _current_stream = create_stream(prefix);
       _current_stream->rewind();
     }
@@ -278,6 +287,7 @@ PathHierarchy ArchiveStackCursor::current_entry_hierarchy() {
     PathHierarchy path = archive->source_hierarchy();
     if (!archive->current_entryname.empty()) {
       append_single(path, archive->current_entryname);
+      EntryPosition::record(path.back(), archive->header_number());
     }
     return path;
   }

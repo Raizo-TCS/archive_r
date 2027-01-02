@@ -5,6 +5,7 @@
 #include "archive_r/path_hierarchy.h"
 #include "archive_r/path_hierarchy_utils.h"
 #include "archive_stack_orchestrator.h"
+#include "test_report.h"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -82,6 +83,8 @@ int main() {
 
   const std::string base_name = "test_input.tar.gz";
 
+  test_report::Cases cases;
+  cases.start("given");
   // Scenario 1: order => Given preserves insertion
   ArchiveStackOrchestrator given_orchestrator;
   register_parts(given_orchestrator, given_order, base_name, PathEntry::Parts::Ordering::Given);
@@ -102,6 +105,7 @@ int main() {
     return 1;
   }
 
+  cases.start("natural");
   // Scenario 2: default (Natural) ordering sorts lexicographically
   ArchiveStackOrchestrator natural_orchestrator;
   register_parts(natural_orchestrator, shuffled_order, base_name, PathEntry::Parts::Ordering::Natural);
@@ -125,6 +129,7 @@ int main() {
     return 1;
   }
 
+  cases.start("single");
   // Scenario 3: single part still produces multi-volume hierarchy
   ArchiveStackOrchestrator single_orchestrator;
   std::vector<std::string> single_part = { given_order.front() };
@@ -152,6 +157,7 @@ int main() {
     return 1;
   }
 
+  cases.finish();
   std::cout << "Multi-volume ordering test passed" << std::endl;
   return 0;
 }

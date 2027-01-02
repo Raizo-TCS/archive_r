@@ -3,6 +3,8 @@
 
 #include "archive_r/path_hierarchy.h"
 #include "archive_r/path_hierarchy_utils.h"
+#include "entry_position.h"
+#include "test_report.h"
 
 #include <iostream>
 #include <string>
@@ -18,6 +20,27 @@ bool expect(bool condition, const char *message) {
     return false;
   }
   return true;
+}
+
+bool test_part_positions() {
+  PathHierarchy one = make_single_path("parent.tar");
+  append_single(one, "part");
+  EntryPosition::record(one.back(), 1);
+  PathHierarchy two = one;
+  EntryPosition::record(two.back(), 2);
+
+  const auto forward = merge_multi_volume_sources({ one, two });
+  const auto reverse = merge_multi_volume_sources({ two, one });
+  bool ok = expect(hierarchies_equal(forward, reverse), "part positions changed public equality");
+  ok &= expect(!EntryPosition::same(forward, reverse), "part order missing from reopen position");
+  ok &= expect(EntryPosition::same(pathhierarchy_select_single_part(reverse, 0), two), "first part position lost");
+  ok &= expect(EntryPosition::same(pathhierarchy_select_single_part(reverse, 1), one), "second part position lost");
+
+  PathHierarchy supplied = make_single_path("parent.tar");
+  append_multi_volume(supplied, { "part", "part" });
+  const auto selected = pathhierarchy_select_single_part(supplied, 1);
+  ok &= expect(EntryPosition::number(selected.back()) == 0, "manual part unexpectedly acquired a header number");
+  return ok;
 }
 
 bool test_component_at() {
@@ -357,15 +380,16 @@ bool test_pathhierarchy_prefix_until_bounds() {
 
 int main() {
   bool ok = true;
-  ok &= test_component_at();
-  ok &= test_volume_helpers();
-  ok &= test_flatten_and_display();
-  ok &= test_merge_multi_volume_sources();
-  ok &= test_sort_hierarchies();
-  ok &= test_compare_entries_multivolume_size_mismatch();
-  ok &= test_compare_entries_single_ordering_branches();
-  ok &= test_compare_hierarchies_size_mismatch_branches();
-  ok &= test_pathhierarchy_prefix_until_bounds();
+  ok &= test_report::record("part_positions", test_part_positions());
+  ok &= test_report::record("component_at", test_component_at());
+  ok &= test_report::record("volume_helpers", test_volume_helpers());
+  ok &= test_report::record("flatten_and_display", test_flatten_and_display());
+  ok &= test_report::record("merge_multi_volume_sources", test_merge_multi_volume_sources());
+  ok &= test_report::record("sort_hierarchies", test_sort_hierarchies());
+  ok &= test_report::record("compare_entries_multivolume_size_mismatch", test_compare_entries_multivolume_size_mismatch());
+  ok &= test_report::record("compare_entries_single_ordering_branches", test_compare_entries_single_ordering_branches());
+  ok &= test_report::record("compare_hierarchies_size_mismatch_branches", test_compare_hierarchies_size_mismatch_branches());
+  ok &= test_report::record("pathhierarchy_prefix_until_bounds", test_pathhierarchy_prefix_until_bounds());
 
   if (!ok) {
     return 1;
