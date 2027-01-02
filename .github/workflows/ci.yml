@@ -331,10 +331,7 @@ jobs:
       - name: Prepare CI Container
         shell: pwsh
         run: |
-          $ImageName = "ghcr.io/${{ github.repository_owner }}/archive_r/ci-windows-msvc:latest"
-          $ImageName = $ImageName.ToLower()
-          docker pull $ImageName
-          "CI_IMAGE=$ImageName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          ./.github/scripts/prepare-windows-ci.ps1 -Toolchain msvc
 
       - name: Build & Test (MSVC Container)
         shell: pwsh
@@ -380,10 +377,7 @@ jobs:
       - name: Prepare CI Container
         shell: pwsh
         run: |
-          $ImageName = "ghcr.io/${{ github.repository_owner }}/archive_r/ci-windows-mingw:latest"
-          $ImageName = $ImageName.ToLower()
-          docker pull $ImageName
-          "CI_IMAGE=$ImageName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          ./.github/scripts/prepare-windows-ci.ps1 -Toolchain mingw
 
       - name: Build & Test (MinGW Container)
         shell: pwsh
