@@ -97,6 +97,10 @@ jobs:
         env:
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
 
+      - name: Wait for Docker Engine
+        shell: pwsh
+        run: ./.github/scripts/wait-for-windows-docker.ps1
+
       - name: Login to GitHub Container Registry
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
         with:
@@ -109,6 +113,7 @@ jobs:
         run: |
           $ImageName = "ghcr.io/${{ steps.owner.outputs.owner }}/archive_r/ci-windows-msvc:latest"
           docker build -t $ImageName -f .github/docker/ci-windows-msvc.Dockerfile .
+          if ($LASTEXITCODE -ne 0) { throw "Failed to build $ImageName (exit code $LASTEXITCODE)." }
           docker push $ImageName
 
   build-ci-windows-mingw:
@@ -127,6 +132,10 @@ jobs:
         env:
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
 
+      - name: Wait for Docker Engine
+        shell: pwsh
+        run: ./.github/scripts/wait-for-windows-docker.ps1
+
       - name: Login to GitHub Container Registry
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
         with:
@@ -139,4 +148,5 @@ jobs:
         run: |
           $ImageName = "ghcr.io/${{ steps.owner.outputs.owner }}/archive_r/ci-windows-mingw:latest"
           docker build -t $ImageName -f .github/docker/ci-windows-mingw.Dockerfile .
+          if ($LASTEXITCODE -ne 0) { throw "Failed to build $ImageName (exit code $LASTEXITCODE)." }
           docker push $ImageName
