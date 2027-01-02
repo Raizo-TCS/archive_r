@@ -299,6 +299,7 @@ run_suite() {
     fi
 }
 
+run_suite test_readme "$TIMEOUT"
 run_suite test_simple_count "$TIMEOUT" "$TEST_DATA_DIR/deeply_nested.tar.gz"
 run_suite test_iterator "$TIMEOUT" "$TEST_DATA_DIR/deeply_nested.tar.gz"
 run_suite test_descent "$TIMEOUT" "$TEST_DATA_DIR/deeply_nested.tar.gz"

@@ -7,6 +7,7 @@ import gzip
 import io
 import itertools
 import os
+import runpy
 import sys
 import sysconfig
 import tarfile
@@ -15,6 +16,7 @@ import unittest
 import weakref
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 
 def _use_local_source() -> bool:
@@ -95,6 +97,7 @@ class TestTraverser(unittest.TestCase):
     def setUpClass(cls):
         # Assuming test archives are available in ../../../test_data/
         test_data_dir = Path(__file__).parent.parent.parent.parent / 'test_data'
+        cls.readme_tar = str(test_data_dir / "readme.tar")
         cls.simple_archive = str(test_data_dir / 'deeply_nested.tar.gz')
         cls.multi_volume_archive = str(test_data_dir / 'multi_volume_test.tar.gz')
         cls.no_uid_archive = str(test_data_dir / 'no_uid.zip')
@@ -117,6 +120,56 @@ class TestTraverser(unittest.TestCase):
             raise FileNotFoundError(f"Stress archive not found: {cls.stress_archive}")
         if not cls.multi_volume_parts:
             raise FileNotFoundError('Multi-volume parts test_input.tar.gz.part* not found')
+
+    def test_traverse_archive_example(self):
+        script = Path(__file__).resolve().parents[1] / "examples" / "traverse_archive.py"
+        with patch.object(sys, "argv", [str(script), self.readme_tar]), patch("sys.stdout", new_callable=io.StringIO) as output:
+            runpy.run_path(str(script), run_name="__main__")
+        lines = output.getvalue().splitlines()
+        self.assertTrue(any(line.startswith("[depth=0] ") for line in lines))
+        self.assertTrue(any(line.startswith("  [depth=1] notes.txt ") for line in lines))
+        self.assertIn("Total entries: 4", lines)
+
+    def readme_example(self, name):
+        # The checked-in README is test source. Isolate globals between examples.
+        path = Path(__file__).resolve().parents[1] / "README.md"
+        text = path.read_text(encoding="utf-8")
+        marker = f"<!-- example: {name} -->\n```python\n"
+        self.assertEqual(text.count(marker), 1)
+        prefix, source = text.split(marker)
+        code, end, _ = source.partition("\n```")
+        self.assertTrue(end)
+        namespace = {}
+        padding = "\n" * (prefix + marker).count("\n")
+        exec(compile(padding + code, str(path), "exec"), namespace)
+        return namespace
+
+    def test_readme_search(self):
+        search = self.readme_example("search")["search_notes"]
+        self.assertTrue(search(self.readme_tar, b"needle"))
+        self.assertFalse(search(self.readme_tar, b"absent"))
+
+    def test_readme_split(self):
+        read = self.readme_example("split")["read_split"]
+        self.assertEqual(read(self.readme_tar), [b"nested seek sample"])
+
+    def test_readme_metadata(self):
+        describe = self.readme_example("metadata")["describe_notes"]
+        self.assertEqual(describe(self.readme_tar), ("notes.txt", 15))
+
+    def test_readme_limit(self):
+        faults = self.readme_example("limit")["probe_limit"](self.readme_tar)
+        self.assertEqual(len(faults), 1)
+        self.assertEqual(faults[0]["hierarchy"], [self.readme_tar, "notes.txt"])
+        self.assertIn("nested_read_limit exceeded", faults[0]["message"])
+        self.assertIn("source_offset=8]", faults[0]["message"])
+
+    def test_readme_stream(self):
+        example = self.readme_example("stream")
+        with patch("builtins.open", wraps=open) as opened:
+            names = example["list_members"](self.readme_tar)
+        opened.assert_any_call(self.readme_tar, "rb")
+        self.assertEqual(names, ["notes.txt", "docs.7z.002", "docs.7z.001"])
 
     def _normalized_options(self, **kwargs):
         options = dict(kwargs)

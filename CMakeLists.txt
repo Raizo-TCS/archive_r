@@ -90,6 +90,18 @@ target_link_libraries(find_and_traverse archive_r_core ${LibArchive_LIBRARIES})
 # ========================================
 # Tests
 # ========================================
+set(readme_examples "${CMAKE_CURRENT_BINARY_DIR}/readme_examples.h")
+add_custom_command(
+    OUTPUT "${readme_examples}"
+    COMMAND "${CMAKE_COMMAND}" "-DREADME=${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+            "-DOUTPUT=${readme_examples}" -P "${CMAKE_CURRENT_SOURCE_DIR}/test/extract_readme.cmake"
+    DEPENDS README.md test/extract_readme.cmake
+    VERBATIM
+)
+add_executable(test_readme test/test_readme.cc "${readme_examples}")
+target_include_directories(test_readme PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(test_readme archive_r_core ${LibArchive_LIBRARIES})
+
 add_executable(test_nested_root_acceptance test/test_nested_root_acceptance.cc)
 target_link_libraries(test_nested_root_acceptance archive_r_core ${LibArchive_LIBRARIES})
 

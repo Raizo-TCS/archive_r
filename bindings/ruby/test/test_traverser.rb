@@ -43,6 +43,7 @@ class TestTraverser < Minitest::Test
   def setup
     # Assuming test archives are available in ../../test_data/
     @test_data_dir = File.expand_path('../../../test_data', __dir__)
+    @readme_tar = File.join(@test_data_dir, 'readme.tar')
     @simple_archive = File.join(@test_data_dir, 'deeply_nested.tar.gz')
     @multi_volume_archive = File.join(@test_data_dir, 'multi_volume_test.tar.gz')
     @no_uid_archive = File.join(@test_data_dir, 'no_uid.zip')
@@ -67,6 +68,65 @@ class TestTraverser < Minitest::Test
   def teardown
     Archive_r.register_stream_factory(nil)
     Archive_r.on_fault(nil)
+  end
+
+  def test_traverse_archive_example
+    script = File.expand_path('../examples/traverse_archive.rb', __dir__)
+    output, errors, status = Open3.capture3(RbConfig.ruby, script, @readme_tar)
+    assert status.success?, errors
+    assert_match(/^\[depth=0\] /, output)
+    assert_match(/^  \[depth=1\] notes\.txt /, output)
+    assert_includes output, 'Total entries: 4'
+  end
+
+  def readme_example(name)
+    path = File.expand_path('../README.md', __dir__)
+    text = File.read(path, encoding: 'UTF-8').gsub("\r\n", "\n")
+    marker = "<!-- example: #{name} -->\n```ruby\n"
+    prefix, source = text.split(marker, -1)
+    assert_equal 1, text.scan(marker).length
+    code, ending, = source.partition("\n```")
+    refute_empty ending
+    # Load the checked-in example in its own namespace, with README line numbers.
+    example = Module.new
+    example.module_eval(code, path, (prefix + marker).count("\n") + 1)
+    example.extend(example)
+  end
+
+  def test_readme_search
+    example = readme_example('search')
+    assert example.search_notes(@readme_tar, 'needle')
+    refute example.search_notes(@readme_tar, 'absent')
+  end
+
+  def test_readme_split
+    assert_equal ['nested seek sample'], readme_example('split').read_split(@readme_tar)
+  end
+
+  def test_readme_metadata
+    assert_equal ['notes.txt', 15], readme_example('metadata').describe_notes(@readme_tar)
+  end
+
+  def test_readme_limit
+    faults = readme_example('limit').probe_limit(@readme_tar)
+    assert_equal 1, faults.size
+    assert_equal [@readme_tar, 'notes.txt'], faults.first[:hierarchy]
+    assert_includes faults.first[:message], 'nested_read_limit exceeded'
+    assert_includes faults.first[:message], 'source_offset=8]'
+  end
+
+  def test_readme_stream
+    example = readme_example('stream')
+    opened = []
+    observer = Module.new do
+      define_method(:open_part_io) do |part|
+        opened << part
+        super(part)
+      end
+    end
+    example.const_get(:FileStream).prepend(observer)
+    assert_equal ['notes.txt', 'docs.7z.002', 'docs.7z.001'], example.list_members(@readme_tar)
+    assert_includes opened, [@readme_tar]
   end
 
   def test_saved_duplicate_entries

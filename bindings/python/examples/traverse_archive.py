@@ -19,7 +19,7 @@ print()
 # Example 1: Basic iteration
 with archive_r.Traverser(archive_path) as traverser:
     for entry in traverser:
-        indent = "  " * (entry.depth - 1)
+        indent = "  " * entry.depth
         entry_type = "file" if entry.is_file else "dir"
         print(f"{indent}[depth={entry.depth}] {entry.name} ({entry_type}, {entry.size} bytes)")
 

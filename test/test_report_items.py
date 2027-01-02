@@ -11,6 +11,24 @@ from unittest.mock import patch
 from report_items import load_plan, report
 
 
+class TestReadmePlan(unittest.TestCase):
+    def test_examples_match_plan(self):
+        root = Path(__file__).resolve().parents[1]
+        plan = load_plan(root / "test" / "test_items.txt")
+        for path, language, suite, prefix in (
+            ("README.md", "cpp", "test_readme", ""),
+            ("bindings/python/README.md", "python", "python", "test_readme_"),
+            ("bindings/ruby/README.md", "ruby", "ruby", "test_readme_"),
+        ):
+            with self.subTest(path=path):
+                lines = (root / path).read_text(encoding="utf-8").splitlines()
+                expected = [f"<!-- example: {item[len(prefix):]} -->" for item in plan[suite] if item.startswith(prefix)]
+                markers = [line for line in lines if line.startswith("<!-- example:")]
+                labels = [lines[i - 1] if i else "" for i, line in enumerate(lines) if line.strip() == "```" + language]
+                self.assertCountEqual(markers, expected)
+                self.assertCountEqual(labels, expected)
+
+
 class TestItemReport(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
