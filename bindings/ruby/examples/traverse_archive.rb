@@ -3,7 +3,7 @@
 
 #!/usr/bin/env ruby
 
-require_relative '../lib/archive_r'
+require 'archive_r'
 
 if ARGV.empty?
   puts "Usage: #{$0} <archive_file>"
@@ -18,7 +18,7 @@ puts
 # Example 1: Basic iteration
 Archive_r::Traverser.open(archive_path) do |traverser|
   traverser.each do |entry|
-    indent = "  " * (entry.depth - 1)
+    indent = "  " * entry.depth
     type = entry.file? ? "file" : "dir"
     puts "#{indent}[depth=#{entry.depth}] #{entry.name} (#{type}, #{entry.size} bytes)"
   end

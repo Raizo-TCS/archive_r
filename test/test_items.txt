@@ -3,6 +3,12 @@
 # Keep condition names stable. Missing and unregistered results fail verification.
 
 [python]
+test_traverse_archive_example
+test_readme_search
+test_readme_split
+test_readme_metadata
+test_readme_limit
+test_readme_stream
 test_traverser_creation
 test_traverser_creation_with_path_hierarchy_keyword
 test_iterator_protocol
@@ -181,6 +187,12 @@ test_nested_read_limits[mode='cache', limit=32]
 test_nested_read_limits[saved=True]
 
 [ruby]
+test_traverse_archive_example
+test_readme_search
+test_readme_split
+test_readme_metadata
+test_readme_limit
+test_readme_stream
 test_saved_duplicate_entries
 test_read_controls_nested_descent_stream_false
 test_read_controls_nested_descent_stream_true
@@ -223,6 +235,11 @@ test_set_descent
 test_entry_to_s
 test_entry_inspect
 test_archive_r_loader_raises_detailed_load_error_when_extension_missing
+
+[test_readme]
+search
+split
+limit
 
 [sample]
 multi_volume_test.tar.gz

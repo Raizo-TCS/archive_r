@@ -33,12 +33,13 @@ By default, it streams entry data directly from the source to recursively read n
 - **Compiler**: C++17 or later (GCC 7+, Clang 5+, MSVC 2019+, etc.)
 - **Dependencies**:
   - libarchive 3.x (required)
+  - Python 3 for the test runner
 
 ---
 
 ## Installation
 
-### Recommended: Build Using build.sh
+### Building with build.sh
 
 ```bash
 cd archive_r
@@ -72,432 +73,280 @@ Build artifacts will be generated under `archive_r/build/`.
 
 ## Basic Usage Examples
 
-### Nested archive reads
+Build the library and bindings from the same revision. Version 0.1.38
+predates the nested read options. Rebuild native clients together with the core because
+the layouts of `TraverserOptions` and `PathEntry` changed.
 
-The default `stream` mode keeps nested reads sequential. Some formats, including
-some 7z archives, require seeking. Select one of the following modes to provide
-seeking when descending into a nested entry or a registered group of parts.
+The examples use `test_data/readme.tar` from this checkout. It contains
+`notes.txt` and two consecutive byte ranges of one 7z archive, stored as
+`docs.7z.002` **before** `docs.7z.001`. The expected child is `body.txt`
+at depth 2 with the text `nested seek sample`. Pass your own tar path to
+the same functions after adapting the member names.
 
-| `nested_read` | How the child is opened |
-| --- | --- |
-| `spool` | Copy the entire child to a temporary file. This explicitly allows writing potentially sensitive data to local storage. The file is removed on close. |
-| `replay` | Rewind and read the source again as needed, without a temporary file. |
-| `cache` | Retain recent bytes in memory and replay older ranges. Set a positive `nested_cache_bytes` per open child. |
+To list the root and its three direct members, run the built example
+from the repository root. The root is at depth 0. Group the two parts as
+shown below to descend into the 7z archive.
 
-Set a positive `nested_read_limit` in bytes for these three modes. The limit
-counts cumulative child input across one iteration, including skipped and
-replayed bytes, nested levels and reads of saved entries. A one-byte probe
-can check for EOF at the limit. Exceeding the limit reports a fault.
-Leave both limits at zero for `stream` and the cache limit at zero outside
-`cache`. These limits do not bound total decompression work or process memory.
-
-The mode applies to every attempted descent into a non-seekable child.
-Disable descent for known leaf files to avoid unnecessary work. Root streams
-keep their original capabilities. The setting does not add seek to entry reads.
-Saved entries use header positions and names to distinguish duplicates.
-Keep the input and header order unchanged and ensure the source can be reopened
-for detached reads and rewound for replay.
-
-```cpp
-archive_r::TraverserOptions options;
-options.nested_read = "cache";
-options.nested_read_limit = 256LL * 1024 * 1024;
-options.nested_cache_bytes = 1024 * 1024;
-archive_r::Traverser archives("backup.tar", options);
+```bash
+./build/find_and_traverse test_data/readme.tar
 ```
-
-Rebuild C++ clients and native bindings together with the core library.
-The layouts of `TraverserOptions` and `PathEntry` have changed.
 
 ### C++ Iterator API
 
+Use these C++17 functions with the headers shown. Call
+`search_notes("test_data/readme.tar", "needle")` to get a match. The
+small buffer makes the keyword span several reads. Keep the tail of the
+entire search window so even a long keyword can cross a chunk boundary.
+
+<!-- example: search -->
 ```cpp
 #include "archive_r/traverser.h"
-#include <iostream>
+#include <stdexcept>
 #include <string>
-#include <vector>
 
-using namespace archive_r;
+bool search_notes(const std::string &path, const std::string &keyword) {
+  archive_r::TraverserOptions options;
+  options.formats = { "tar" };
+  archive_r::Traverser archives(path, options);
+  for (auto &entry : archives) {
+    if (entry.depth() == 0)
+      continue;
+    entry.set_descent(false);
+    if (!entry.is_file() || entry.name() != "notes.txt")
+      continue;
 
-// Stream search within entry content (buffer boundary aware)
-// entry.read(buffer.data(), buffer.size()) returns the number of bytes read (0 for EOF, -1 for error)
-bool search_in_entry(Entry& entry, const std::string& keyword) {
-    std::string overlap;  // Preserve tail from previous read
-    std::vector<char> buffer(8192);
-    
+    if (keyword.empty())
+      return true;
+    std::string window;
+    char buffer[4];
     while (true) {
-        const ssize_t bytes_read = entry.read(buffer.data(), buffer.size());
-        if (bytes_read <= 0) break;  // EOF or error
-        
-        std::string chunk(buffer.begin(), buffer.begin() + bytes_read);
-        std::string search_text = overlap + chunk;
-        
-        if (search_text.find(keyword) != std::string::npos) {
-            return true;
-        }
-        
-        // Preserve tail for next iteration (keyword length - 1)
-        if (chunk.size() >= keyword.size() - 1) {
-            overlap = chunk.substr(chunk.size() - (keyword.size() - 1));
-        } else {
-            overlap = chunk;
-        }
+      const auto n = entry.read(buffer, sizeof(buffer));
+      if (n < 0)
+        throw std::runtime_error(entry.path());
+      if (n == 0)
+        break;
+      window.append(buffer, n);
+      if (window.find(keyword) != std::string::npos)
+        return true;
+      if (window.size() >= keyword.size())
+        window.erase(0, window.size() - keyword.size() + 1);
     }
-    
-    return false;
-}
-
-int main() {
-    TraverserOptions options;
-    options.formats = {
-        "7zip", "ar", "cab", "cpio", "empty", "iso9660",
-        "lha", "rar", "tar", "warc", "xar", "zip"
-    };  // Exclude libarchive's mtree/raw pseudo formats
-
-    // Wrap single filesystem path into PathHierarchy helper before traversal.
-    Traverser traverser({make_single_path("test.zip")}, options);
-    
-    for (auto it = traverser.begin(); it != traverser.end(); ++it) {
-        Entry& entry = *it;
-
-        const std::string full_path = entry.path();
-        std::cout << "Path: " << full_path
-                  << " (depth=" << entry.depth() << ")\n";
-        
-        // Search text file content
-        if (entry.is_file() && full_path.ends_with(".txt")) {
-            if (search_in_entry(entry, "search_keyword")) {
-                std::cout << "  Found keyword in: " << full_path << "\n";
-            }
-        }
-    }
-    
-    return 0;
+  }
+  return false;
 }
 ```
 
-> ℹ️ **Entry Path Representation (C++)**
-> - `entry.path()` returns a path string including the top-level archive name (e.g., `outer/archive.zip/dir/subdir/file.txt`).
-> - `entry.name()` returns the last element of `path_hierarchy()` (e.g., `"dir/subdir/file.txt"`).
-> - `entry.path_hierarchy()` returns a `PathHierarchy` (a sequence of `PathEntry` steps). In the common case, each step is a single string (conceptually like `{"outer/archive.zip", "dir/subdir/file.txt"}`), but it can also represent multi-volume grouping.
+## Nested archive reads
 
-For Python and Ruby usage guides (installation, API references, practical samples), see the dedicated binding documents:
-- Python: [`bindings/python/README.md`](bindings/python/README.md)
-- Ruby: [`bindings/ruby/README.md`](bindings/ruby/README.md)
+### Choosing a nested read mode
 
----
+Start with `stream` for sequential formats such as tar. A nested 7z reader
+may need to seek to the end of the child and back. If the source is expensive
+to replay and local storage is allowed, try `spool`. If it must stay off
+disk, use `replay` or try `cache` for short backward seeks.
 
-## PathHierarchy Concept
+| `nested_read` | Work before and during reads | Extra storage per open child |
+| --- | --- | --- |
+| `stream` (default) | Read forward as data arrives. Some formats cannot open this way. | No seek buffer or temporary file |
+| `spool` | Read the entire child before opening it, then seek in the copy. | Temporary file the size of the child, removed on close |
+| `replay` | Rewind and read again for backward seeks. Seeking to the end can scan the entire child. | No temporary file or history buffer |
+| `cache` | Serve recent bytes from memory. Older ranges require replay. | Up to `nested_cache_bytes` of history, plus allocation overhead |
 
-### Overview
+Replaying compressed parents can repeat decompression. Spooling may write
+sensitive plaintext to disk.
+The adapter applies when descending into a non-seekable entry or group of
+parts. It leaves the root stream unchanged. Entry reads remain sequential.
 
-`PathHierarchy` is the core abstraction representing a path through nested or multi-volume archives.
+- For `stream`, leave both byte counts at zero. For every other mode, set
+  `nested_read_limit` to a positive byte count. Set `nested_cache_bytes`
+  to a positive byte count only for `cache`, otherwise leave it at zero.
+- One iteration shares its input budget across roots, nested levels and saved
+  entries. Bytes fetched to skip or replay count again. A cache hit or reread
+  of the temporary copy needs no new child input. At the limit, a one-byte
+  probe can distinguish EOF from excess input. A fresh iteration gets a new budget.
+- The limit does not cap total memory, CPU or expanded output. Disable descent
+  into known leaves to avoid paying for unnecessary probes. Keep input contents
+  and header order stable for saved reads, and allow reopening and rewinding.
 
-For convenience, archive_r also provides `Traverser(const std::string& path, ...)` for the common single-root case. `PathHierarchy` remains the underlying representation returned by `Entry::path_hierarchy()` and is useful when you need to explicitly express multi-volume roots.
+### Processing split archives
 
-archive_r models each traversal step as a sequence of **path entries**, where each entry can be:
+For a split archive **inside** another archive, register every matching part
+while it is current. Use one group name per logical file within each parent.
+Registration disables descent into the individual part. After scanning the
+parent, the traverser opens the group in natural numeric order. Use given
+order only when the encounter order already matches the byte order.
 
-1. **Single-volume entry**: A regular file or directory (e.g., `"archive.tar"`, `"dir/file.txt"`)
-2. **Multi-volume entry**: A split archive group (e.g., `{"vol.part1", "vol.part2", "vol.part3"}`)
+The example restricts the match to two names at depth 1. Matching a suffix
+anywhere in the full path could also match unrelated descendants. The format
+name is `7zip`. The input must be a byte split of one readable archive.
+Actual codec and encryption support depends on your libarchive build.
 
-This design enables archive_r to represent complex archive structures uniformly, supporting operations like path comparison, ordering, and display.
+Call `read_split("test_data/readme.tar")` to return the complete child text.
+The bounded buffer limits each read. For large entries, process each chunk
+instead of accumulating the result.
 
-### PathEntry Structure
-
-A `PathEntry` is a value type that can hold two forms:
-
+<!-- example: split -->
 ```cpp
-// include/archive_r/path_hierarchy.h
-class PathEntry {
-public:
-    struct Parts {
-        std::vector<std::string> values;
-        enum class Ordering { Natural, Given } ordering = Ordering::Natural;
-    };
+#include "archive_r/traverser.h"
+#include <stdexcept>
+#include <string>
 
-    static PathEntry single(std::string entry);
-    static PathEntry multi_volume(std::vector<std::string> entries,
-                                  Parts::Ordering ordering = Parts::Ordering::Natural);
-
-    bool is_single() const;
-    bool is_multi_volume() const;
-
-    const std::string& single_value() const;
-    const Parts& multi_volume_parts() const;
-};
-```
-
-- **Single** (`std::string`): Represents a single path component (e.g., `"archive.zip"`, `"dir/file.txt"`)
-- **Multi-volume** (`Parts`): Holds a list of volume paths plus an ordering flag:
-  - `Natural` ordering: Sorted by natural numeric ordering (e.g., `["vol.part1", "vol.part10", "vol.part2"]` → `["vol.part1", "vol.part2", "vol.part10"]`)
-  - `Given` ordering: Preserves the order specified by the user
-
-
-### PathHierarchy Type
-
-```cpp
-using PathHierarchy = std::vector<PathEntry>;
-```
-
-A `PathHierarchy` is a sequence of `PathEntry` elements representing the full path from the root to a target entry. For example:
-
-- `{"archive.tar", "dir/subdir/file.txt"}` — regular nested path
-- `{{"vol.part1", "vol.part2"}, "inner.zip", "data.csv"}` — multi-volume archive containing nested archive with CSV file
-
-### Ordering and Comparison
-
-PathHierarchy defines strict ordering rules to enable consistent path comparison:
-
-1. **Type-based ordering**: `Single < Multi-volume`
-2. **Within-type ordering**:
-   - **Single**: Lexicographic string comparison
-   - **Multi-volume**: First by ordering mode (`Natural < Given`), then lexicographic comparison of part lists
-3. **Hierarchy comparison**: Compare entries level-by-level until a difference is found
-
-This ordering ensures that archive paths can be sorted, deduplicated, and indexed consistently across all archive types.
-
-### Helper Functions
-
-archive_r provides convenience builders for common cases:
-
-```cpp
-// Create a single-entry hierarchy from a filesystem path
-PathHierarchy single_path = make_single_path("archive.tar.gz");
-// Result: {PathEntry("archive.tar.gz")}
-
-// Create a multi-volume hierarchy from a list of parts
-PathHierarchy multi_volume;
-append_multi_volume(multi_volume,
-                    {"archive.part1", "archive.part2", "archive.part3"},
-                    PathEntry::Parts::Ordering::Natural);  // or Ordering::Given
-// Result: {PathEntry(Parts{{"archive.part1", "archive.part2", "archive.part3"}, Natural})}
-```
-
-When constructing a `Traverser`, wrap top-level paths using these helpers:
-
-```cpp
-// Single archive
-Traverser tr1({make_single_path("archive.tar")});
-
-// Multiple archives
-Traverser tr2({
-    make_single_path("first.zip"),
-    make_single_path("second.tar.gz")
-});
-
-// Multi-volume archive
-PathHierarchy mv_root;
-append_multi_volume(mv_root, {"vol.part1", "vol.part2"}, PathEntry::Parts::Ordering::Natural);
-Traverser tr3({mv_root});
-```
-
-### Usage in Entry API
-
-The `Entry` class exposes PathHierarchy through several methods:
-
-- `entry.path_hierarchy()` — Returns the full `PathHierarchy` for the current entry
-- `entry.path()` — Flattens the hierarchy into a single string (e.g., `"archive.tar/dir/file.txt"`)
-- `entry.name()` — Returns the last component of the hierarchy (e.g., `"file.txt"`)
-
-For custom display formats or deep path analysis, use `path_hierarchy()` directly:
-
-```cpp
-PathHierarchy hier = entry.path_hierarchy();
-for (const PathEntry& step : hier) {
-    if (step.is_single()) {
-        std::cout << "Single: " << step.single_value() << "\n";
-        continue;
+std::string read_split(const std::string &path) {
+  archive_r::TraverserOptions options;
+  options.formats = { "tar", "7zip" };
+  options.nested_read = "cache";
+  options.nested_read_limit = 256LL * 1024 * 1024;
+  options.nested_cache_bytes = 1024 * 1024;
+  archive_r::Traverser archives(path, options);
+  for (auto &entry : archives) {
+    if (entry.depth() == 0)
+      continue;
+    if (entry.depth() == 1 && (entry.name() == "docs.7z.001" || entry.name() == "docs.7z.002")) {
+      entry.set_multi_volume_group("docs.7z");
+      continue;
     }
-    if (step.is_multi_volume()) {
-        const auto& parts = step.multi_volume_parts();
-        std::cout << "Multi-volume (" << parts.values.size() << " parts)\n";
-        continue;
+    entry.set_descent(false);
+    if (entry.depth() == 2 && entry.name() == "body.txt") {
+      std::string text;
+      char buffer[8192];
+      while (true) {
+        const auto n = entry.read(buffer, sizeof(buffer));
+        if (n < 0)
+          throw std::runtime_error(entry.path());
+        if (n == 0)
+          return text;
+        text.append(buffer, n);
+      }
     }
+  }
+  throw std::runtime_error("body.txt was not found");
 }
 ```
 
----
+For registration order, pass a `MultiVolumeGroupOptions` with
+`ordering = archive_r::PathEntry::Parts::Ordering::Given` as the second
+argument. For a split **root**, build one hierarchy with
+`archive_r::append_multi_volume(root, {"vol.001", "vol.002"})` and pass
+`root` to the constructor.
 
-## Behavioral Details
+See the [Python](bindings/python/README.md#processing-split-archives)
+and [Ruby](bindings/ruby/README.md#processing-split-archives) examples.
 
-### Automatic Archive Expansion
+## C++ API reference
 
-**By default, all files are attempted to be expanded as archives.** If expansion fails or the format is unsupported, the error is ignored and the file is treated as a regular file.
+### Traversal and paths
 
-> 🔧 **Default descent configuration**
-> - C++: set `TraverserOptions.descend_archives` (default `true`) before constructing the traverser.
-> - Python: pass `descend_archives=True/False` to `archive_r.Traverser`.
-> - Ruby: provide the `descend_archives:` keyword to `Archive_r.traverse` / `Archive_r::Traverser.new`.
->   This controls the initial value reported by `entry.descent_enabled()` for every entry.
+- [Traverser](include/archive_r/traverser.h) takes a path string, a
+  `PathHierarchy`, or a vector of hierarchies followed by optional
+  `TraverserOptions`. A string is one root. Use
+  `archive_r::make_single_path(path)` for each independent root in a vector.
+  Each `begin()` starts a new traversal. The move-only iterator yields
+  `Entry&` until `end()`.
+- A [PathHierarchy](include/archive_r/path_hierarchy.h) is a vector of
+  `PathEntry` steps. Use `single(value)` or `multi_volume(parts, ordering)`
+  on `PathEntry` to create a step, or append with `append_single` and
+  `append_multi_volume`. Inspect `is_single()` before calling
+  `single_value()`. For a group, `multi_volume_parts()` exposes its
+  `values` and `ordering`.
+- `compare_hierarchies`, `hierarchies_equal` and `PathHierarchyLess`
+  compare steps, with single entries first and groups ordered by ordering
+  mode then names. Two different headers can have the same public path.
+  Save a copy of the entry itself to reopen the correct occurrence.
 
-To suppress automatic expansion for specific entries, call `set_descent(false)`:
+### Options
 
-```cpp
-// C++ example
-for (Entry& entry : traverser) {
-    // Don't attempt to expand Office files (internally ZIP but expansion unnecessary)
-    std::string path = entry.path();
-    if (path.ends_with(".docx") || path.ends_with(".xlsx") || path.ends_with(".pptx")) {
-        entry.set_descent(false);
-    }
-}
-```
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `formats` | Empty | Enable libarchive's full format set. For a filter, include both parent and child formats. |
+| `passphrases` | Empty | Candidate passwords for supported encrypted archives. |
+| `metadata_keys` | Empty | Additional fields to capture, such as `pathname`, `size`, `uid` and `mtime`. |
+| `descend_archives` | `true` | Initial descent choice for each entry, including the root. |
+| `nested_read` | `"stream"` | [Child input strategy](#choosing-a-nested-read-mode). |
+| `nested_read_limit`, `nested_cache_bytes` | Both zero | Shared input budget and per-child history in bytes. |
 
-For Python and Ruby examples, see the respective binding documentation:
-- Python: [`bindings/python/README.md#controlling-archive-descent`](bindings/python/README.md#controlling-archive-descent)
-- Ruby: [`bindings/ruby/README.md`](bindings/ruby/README.md)
+The bindings use their own default format lists. An explicit empty list
+selects the core default. Avoid `raw` and `mtree` for general recursive
+searches where a plain file might be mistaken for an archive.
 
-> ⚠️ **Reading entry content temporarily disables descent**
-> - Calling `Entry::read` (or the binding equivalents) automatically flips `entry.descent_enabled()` to `False` so the partially consumed payload will not be re-opened implicitly.
-> - Call `entry.set_descent(True)` if you still want to descend into the entry after streaming its data.
+### Entry lifetime, descent and metadata
 
-### Retrieving Metadata
+| [Entry](include/archive_r/entry.h) operation | Contract |
+| --- | --- |
+| `path()`, `name()`, `path_hierarchy()` | Display path, last member name and structured steps. A member name may include directory separators. |
+| `is_file()`, `is_directory()`, `size()`, `depth()` | Type flags, uncompressed bytes (zero if unknown) and depth starting at zero. |
+| `read(buffer, length)` | Bytes read, zero for EOF, or −1 on failure. Successful reads including EOF disable descent. |
+| `descent_enabled()`, `set_descent(bool)` | Inspect or change descent before advancing. After reading a prefix, call `set_descent(true)` to open that archive too. |
+| `set_multi_volume_group(base_name, options)` | Group parts under the current parent. Options default to natural order. |
+| `metadata()`, `find_metadata(key)` | Captured map and pointer to one value, or `nullptr` for an absent key. Inspect the [variant](include/archive_r/entry_metadata.h) before extracting a value. |
 
-Metadata that cannot be retrieved via Entry's fixed API (`size()`, `is_file()`, etc.) can be obtained using `metadata()` or `find_metadata()`.
+Use the live reference only until the iterator advances. A copied entry retains
+metadata and can reopen its payload. Changing its descent or group reports a
+fault and has no effect. Saved entries may keep files open until released.
 
-Specify the metadata keys to capture in advance using `TraverserOptions` (C++) or the `metadata_keys` argument in the bindings:
+### Custom streams and thread safety
 
-```cpp
-// C++ example
-TraverserOptions options;
-options.metadata_keys = {"uid", "gid", "mtime"};
+`set_root_stream_factory` in [data_stream.h](include/archive_r/data_stream.h)
+accepts a factory taking a hierarchy and returning a shared `IDataStream`.
+Return a null pointer for the default reader. Implement `read`, `rewind`,
+`at_end` and `source_hierarchy`. For seekable input also implement
+`can_seek`, `seek` and `tell`. Use `get_root_stream_factory()` to save the
+old factory before replacing it. Restore it after use.
 
-// Convert filesystem root into PathHierarchy prior to traversal.
-Traverser traverser({make_single_path("test.tar")}, options);
-for (Entry& entry : traverser) {
-    if (auto* uid = entry.find_metadata("uid")) {
-        std::cout << "UID: " << std::get<int64_t>(*uid) << "\n";
-    }
-}
-```
-
-For Python and Ruby examples, see the respective binding documentation:
-- Python: [`bindings/python/README.md#metadata-access`](bindings/python/README.md#metadata-access)
-- Ruby: [`bindings/ruby/README.md`](bindings/ruby/README.md)
-
-### Specifying Archive Formats
-
-By default, all formats supported by libarchive are enabled. To enable only specific formats, specify `TraverserOptions.formats` (C++) or pass the `formats` keyword argument:
-
-```cpp
-// C++ example
-TraverserOptions options;
-options.formats = {"zip", "tar"};  // Enable only ZIP and TAR
-
-// Each provided root path must be expressed as a PathHierarchy.
-Traverser traverser({make_single_path("test.zip")}, options);
-```
-
-For Python and Ruby examples, see the respective binding documentation:
-- Python: [`bindings/python/README.md#format-specification`](bindings/python/README.md#format-specification)
-- Ruby: [`bindings/ruby/README.md`](bindings/ruby/README.md)
-
-### Processing Split Archives
-
-When processing split archive files (`.zip.001`, `.zip.002`, ...), use `set_multi_volume_group()` to register them as the same group.
-
-After the parent archive traversal completes, each group is automatically merged and expanded:
-
-```cpp
-// C++ example
-for (Entry& entry : traverser) {
-    std::string path = entry.path();
-    if (path.find(".part") != std::string::npos) {
-        // Extract base name from extension (e.g., "archive.zip.part001" → "archive.zip")
-        // Implement actual extraction logic based on your extension conventions
-        size_t pos = path.rfind(".part");
-        std::string base_name = path.substr(0, pos);
-        entry.set_multi_volume_group(base_name);
-    }
-}
-```
-
-For Python and Ruby examples, see the respective binding documentation:
-- Python: [`bindings/python/README.md#processing-split-archives`](bindings/python/README.md#processing-split-archives)
-- Ruby: [`bindings/ruby/README.md`](bindings/ruby/README.md)
-
----
-
-## Thread Safety
-
-archive_r supports multi-threaded usage with the following constraints:
-
-- **Thread-safe**: Each thread can create and use its own `Traverser` instance independently.
-- **Not thread-safe**: A single `Traverser` instance must not be shared across threads.
-
-### Example
-
-```cpp
-// ✓ SAFE: Each thread has its own Traverser
-std::thread t1([]{ 
-    Traverser tr({make_single_path("archive.tar.gz")}); 
-    for(Entry& e : tr) { /* process */ } 
-});
-std::thread t2([]{ 
-    Traverser tr({make_single_path("archive.tar.gz")}); 
-    for(Entry& e : tr) { /* process */ } 
-});
-
-// ✗ UNSAFE: Sharing a single Traverser instance
-Traverser shared_tr({make_single_path("archive.tar.gz")});
-std::thread t1([&]{ for(Entry& e : shared_tr) { /* process */ } });  // Race condition!
-std::thread t2([&]{ for(Entry& e : shared_tr) { /* process */ } });  // Race condition!
-```
-
-Internal components (`ArchiveStackOrchestrator`, `Entry`, etc.) inherit the same constraint.
-
----
+Use a separate traverser per thread. Set process-wide stream and fault
+callbacks before starting workers. Avoid changing them during traversal.
 
 ## Error Handling
 
-archive_r reports recoverable data errors (corrupted archives, I/O failures) via callbacks. Faults do not stop traversal; you can decide how to react in your callback implementation.
+Empty root lists or hierarchies and invalid nested options raise
+`std::invalid_argument`. Directory iteration can throw
+`std::filesystem::filesystem_error`. A recoverable data fault is reported
+via [EntryFault](include/archive_r/entry_fault.h), with `hierarchy`,
+`message` and `errno_value` (zero when unavailable). Check the return
+value of `read` even with a callback installed.
 
-### Exceptions vs Faults
+The next example deliberately sets an eight-byte budget and lets the reader
+probe the 15-byte `notes.txt` as a possible archive. The callback receives
+`nested_read_limit exceeded [operation=spool, position=0, source_offset=8]`.
+Here the copy has read eight source bytes and the child reader is still at
+position zero. The offsets describe this layer, in bytes. They can diverge
+after a seek and do not identify a physical position in the outer tar.
+These details are diagnostic text in `message`. Use the hierarchy to
+identify the affected entry. A later sibling may still be visited.
 
-| Situation | Reporting mechanism | Notes |
-|---|---|---|
-| Invalid `Traverser` arguments (e.g., empty `paths` / empty `PathHierarchy`) | Exception (`std::invalid_argument`) | Thrown during construction |
-| Directory traversal errors | Exception (`std::filesystem::filesystem_error`) | Not converted to faults (current behavior) |
-| Recoverable archive/data errors during traversal | Fault callback (`EntryFault`) | Traversal continues |
-| Entry content read failure | `Entry::read()` returns `-1` and dispatches an `EntryFault` | See `Entry` header docs for details |
-
-### Notes on `Entry`
-
-- Call `set_descent()` / `set_multi_volume_group()` on the `Entry&` inside the traversal loop (before advancing). Copies do not retain traverser-managed control state.
-- After a successful `read()` (including EOF), `descent` is disabled until you explicitly re-enable it with `set_descent(true)`.
-
-### Fault Callbacks for Data Errors
-
-Use the library-wide `register_fault_callback` helper (or the binding-level `archive_r.on_fault` / `Archive_r.on_fault`) to receive fault notifications:
-
+<!-- example: limit -->
 ```cpp
-#include "archive_r/entry_fault.h"
+#include "archive_r/traverser.h"
+#include <string>
+#include <vector>
 
-register_fault_callback([](const EntryFault& fault) {
-    std::cerr << "Warning at " << hierarchy_display(fault.hierarchy)
-                        << ": " << fault.message << std::endl;
-    // Traversal continues to next entry
-});
+std::vector<archive_r::EntryFault> probe_limit(const std::string &path) {
+  std::vector<archive_r::EntryFault> faults;
+  archive_r::TraverserOptions options;
+  options.formats = { "tar" };
+  options.nested_read = "spool";
+  options.nested_read_limit = 8;
+  archive_r::Traverser archives(path, options);
 
-Traverser traverser({make_single_path("archive.tar.gz")});
-for (Entry& entry : traverser) {
-    // Process valid entries; faults are reported via callback
+  struct Reset {
+    ~Reset() { archive_r::register_fault_callback({}); }
+  } reset;
+  archive_r::register_fault_callback([&faults](const auto &fault) { faults.push_back(fault); });
+  for (auto &entry : archives) {
+    if (entry.depth() > 0)
+      entry.set_descent(entry.name() == "notes.txt");
+  }
+  return faults;
 }
-
-// Reset when you no longer need the callback
-register_fault_callback({});
 ```
 
-**EntryFault structure**:
-- `hierarchy`: Path where the fault occurred
-- `message`: Human-readable description
-- `errno_value`: Optional errno from system calls
-
-This design allows processing valid entries even when some are corrupted.
-
----
-
 ## Running Tests
+
+The C++17 examples above compile as part of the test build. The binding
+suites run the Python and Ruby examples from their respective READMEs.
+Each example has a stable ID in an HTML comment before its code fence.
+When adding an example, add a matching expectation and register its item.
+Rebuild after changing C++ examples. Regenerate the sample tar with
+`python3 test_data/create_readme_data.py` if needed.
 
 ```bash
 cd archive_r
@@ -552,7 +401,7 @@ archive_r/
 │   └── ruby/
 ├── test/             # Test code
 ├── examples/         # Example code
-├── docs/             # Documentation
+├── test_data/        # Archive fixtures
 └── build.sh          # Build script
 ```
 
@@ -589,9 +438,9 @@ archive_r/
 
 ## CI/CD and Release Workflows
 
-- `ci.yml` runs on Ubuntu 24.04 for every push/PR to `main`, executes `./build.sh --rebuild-all`, then runs `./run_tests.sh` and the Ruby binding tests (`bindings/ruby/run_binding_tests.sh`). Python is verified via the wheel-install check performed during `./build.sh --package-python`.
-- `build-wheels.yml` produces manylinux_2_28 wheels for CPython 3.9–3.12 inside Docker, relying on `./build.sh --rebuild-all --python-only` before repairing wheels with `auditwheel`.
-- `release.yml` ties everything together: it re-runs the full build, downloads the wheel/SDist artifacts, creates a GitHub Release, and publishes Python packages to PyPI (RubyGems publishing remains optional and requires a token when enabled).
+- [CI](.github/workflows/ci.yml) checks Linux, macOS and Windows. Each job reports the components it builds.
+- [Build Wheels](.github/workflows/build-wheels.yml) targets CPython 3.10–3.14 on Linux, macOS and Windows.
+- [Release](.github/workflows/release.yml) uses a tag and CI artifacts for GitHub releases and optional package publication.
 
 ---
 
@@ -600,6 +449,3 @@ archive_r/
 Contributions to the project are welcome. Please submit bug reports and feature requests to GitHub Issues.
 
 ---
-
-
-

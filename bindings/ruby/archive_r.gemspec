@@ -42,8 +42,8 @@ Gem::Specification.new do |spec|
   spec.authors       = ["raizo.tcs"]
   spec.email         = ["raizo.tcs@users.noreply.github.com"]
   
-  spec.summary       = "Ruby bindings for archive_r: libarchive-based streaming traversal for recursive nested archives (no temp files, no large in-memory buffers)"
-  spec.description   = "Ruby bindings for archive_r, a libarchive-based library for processing many archive formats. It streams entry data directly from the source to recursively read nested archives without extracting to temporary files or loading large in-memory buffers."
+  spec.summary       = "Recursive archive traversal for Ruby with streaming by default and optional seekable nested reads"
+  spec.description   = "Traverse nested and split archives with libarchive. Stream by default or opt into temporary files, replay or bounded history for seekable child input."
   spec.homepage      = "https://github.com/raizo-tcs/archive_r"
   spec.license       = "MIT"
   
